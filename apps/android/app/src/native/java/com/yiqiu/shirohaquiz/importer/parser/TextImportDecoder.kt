@@ -2,8 +2,6 @@ package com.yiqiu.shirohaquiz.importer.parser
 
 import com.yiqiu.shirohaquiz.util.SafeZipReader
 import java.nio.charset.Charset
-import java.nio.charset.IllegalCharsetNameException
-import java.nio.charset.UnsupportedCharsetException
 import java.util.Locale
 import java.util.zip.ZipInputStream
 
@@ -24,7 +22,7 @@ object TextImportDecoder {
     )
 
     sealed class DecodeResult {
-        data class Success(val text: String) : DecodeResult()
+        data class Success(val text: String, val choices: List<EncodingPreview> = emptyList()) : DecodeResult()
         data class Failure(
             val userMessage: String,
             val technicalMessage: String? = null
@@ -68,19 +66,10 @@ object TextImportDecoder {
                     emptyMessage = "已读取 Excel 文件，但没有找到可用工作表内容。"
                 )
             }
-            else -> DecodeResult.Success(QuestionTextNormalizer.normalize(decodePlainText(bytes).orEmpty()))
-        }
-    }
-
-    private fun decodePlainText(bytes: ByteArray): String? {
-        val utf8 = bytes.toString(Charsets.UTF_8)
-        if ('�' !in utf8) return utf8
-        return try {
-            bytes.toString(Charset.forName("GB18030"))
-        } catch (_: IllegalCharsetNameException) {
-            utf8
-        } catch (_: UnsupportedCharsetException) {
-            utf8
+            lowerName.substringAfterLast('.') in setOf("pdf", "doc", "xls", "zip", "png", "jpg", "jpeg", "webp") ||
+                bytes.take(4).toByteArray().contentEquals("%PDF".toByteArray()) || zipEntriesResult != null ->
+                DecodeResult.Failure("此文件不能按本地文本题库读取。扫描件请先导出文字，备份 ZIP 请走数据管理。")
+            else -> ImportEncoding.plain(bytes)
         }
     }
 
@@ -747,7 +736,7 @@ object TextImportDecoder {
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     if (entry.isDirectory) continue
-                    if (size >= maxEntries) break
+                    require(size < maxEntries) { "文档条目超过上限" }
                     val name = SafeZipReader.normalizeEntryName(entry.name)
                     val data = SafeZipReader.readEntryBytes(
                         zip = zip,

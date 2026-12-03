@@ -9,7 +9,8 @@ data class QuestionBlock(
     val category: String = "",
     val forcedType: QuestionType? = null,
     val sequence: Int = 0,
-    val numberGenerated: Boolean = false
+    val numberGenerated: Boolean = false,
+    val startLine: Int = 0
 )
 
 object QuestionBlockSplitter {
@@ -22,6 +23,7 @@ object QuestionBlockSplitter {
     private val strictQuestionStartRegex = Regex(
         """^\s*(?:第\s*)?(\d{1,4})\s*(?:题)?\s*[.、．:：)）]\s*(.*)$"""
     )
+    private val childStartRegex = Regex("""^\s*(\d{1,4}[-.]\d{1,3})\s*[.、．:：)）]\s*(\S.*)$""")
     private val bracketQuestionStartRegex = Regex(
         """^\s*[【\[]\s*(\d{1,4})\s*[】\]]\s*(.*)$"""
     )
@@ -91,6 +93,7 @@ object QuestionBlockSplitter {
     ): List<QuestionBlock> {
         val blocks = mutableListOf<QuestionBlock>()
         var currentNumber: String? = null
+        var startLine = 0
         var currentLines = mutableListOf<String>()
         var currentCategory = category
         var currentSectionForcedType = forcedType
@@ -112,6 +115,7 @@ object QuestionBlockSplitter {
                     category = currentCategory,
                     forcedType = currentForcedType,
                     sequence = sequence++,
+                    startLine = startLine,
                     numberGenerated = currentNumberGenerated
                 )
                 if (!currentNumberGenerated) {
@@ -226,6 +230,7 @@ object QuestionBlockSplitter {
             if (explicitStart != null) {
                 flush()
                 skippingMaterialIntro = false
+                startLine = lineIndex + 1
                 currentNumber = explicitStart.number
                 currentNumberGenerated = false
                 currentForcedType = explicitStart.forcedType ?: currentSectionForcedType
@@ -240,6 +245,7 @@ object QuestionBlockSplitter {
                 if (skippingMaterialIntro) return@forEachIndexed
                 if (allowUnnumbered && (isLikelyUnnumberedQuestionLine(line) || isLikelyTypedQuestionLine(line, forcedType))) {
                     syntheticNumber += 1
+                    startLine = lineIndex + 1
                     currentNumber = syntheticNumber.toString()
                     currentNumberGenerated = true
                     val typed = QuestionTypeLabelParser.extractLeading(line)
@@ -253,6 +259,7 @@ object QuestionBlockSplitter {
                 val parentNumber = currentNumber
                 flush()
                 syntheticNumber += 1
+                startLine = lineIndex + 1
                 currentNumber = syntheticQuestionNumber(parentNumber, syntheticNumber)
                 currentNumberGenerated = true
                 val typed = QuestionTypeLabelParser.extractLeading(line)
@@ -331,7 +338,7 @@ object QuestionBlockSplitter {
     private fun parseQuestionStart(line: String): ParsedQuestionStart? {
         if (looksLikeStandaloneNumericTableValue(line)) return null
         if (CodeLikeTextGuard.looksLikeNumericCodeOrDataLine(line)) return null
-        bracketQuestionStartRegex.find(line)?.let { match ->
+        (childStartRegex.find(line) ?: bracketQuestionStartRegex.find(line))?.let { match ->
             val typed = QuestionTypeLabelParser.extractLeading(match.groupValues[2])
             return ParsedQuestionStart(
                 number = match.groupValues[1],

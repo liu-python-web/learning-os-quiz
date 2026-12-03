@@ -11,6 +11,7 @@ internal class ImportSourceDraft {
     val selectedFileName = mutableStateOf("未选择文件")
     val selectedAnswerFileName = mutableStateOf("未选择答案文件")
     val useDualImport = mutableStateOf(false)
+    val readWarnings = mutableStateOf<List<String>>(emptyList())
     val importedImages = mutableStateOf<List<QuestionImportAssetExtractor.ExtractedImportImage>>(emptyList())
     val importedImageAssignments = mutableStateOf<Map<String, Int>>(emptyMap())
     val ocrImportActive = mutableStateOf(false)
@@ -18,6 +19,7 @@ internal class ImportSourceDraft {
     fun accept(draft: DocumentImportDraft) {
         when (draft.target) {
             DocumentImportTarget.QUESTIONS -> {
+                readWarnings.value = emptyList()
                 rawText.value = draft.text
                 selectedFileName.value = draft.sourceFileName
                 importedImages.value = draft.images
@@ -33,6 +35,7 @@ internal class ImportSourceDraft {
     }
 
     fun reset() {
+        readWarnings.value = emptyList()
         rawText.value = ""
         answerText.value = ""
         selectedFileName.value = "未选择文件"

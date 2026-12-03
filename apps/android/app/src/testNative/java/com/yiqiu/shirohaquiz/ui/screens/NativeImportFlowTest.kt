@@ -1,0 +1,243 @@
+package com.yiqiu.shirohaquiz.ui.screens
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import com.yiqiu.shirohaquiz.importer.assets.QuestionImportAssetExtractor
+import com.yiqiu.shirohaquiz.importer.model.ImportResult
+import com.yiqiu.shirohaquiz.importer.parser.NativeImportPreview
+import com.yiqiu.shirohaquiz.state.QuizRepository
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.nio.charset.Charset
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class NativeImportFlowTest {
+    private val context: Context get() = RuntimeEnvironment.getApplication()
+    private val json = """{"name":"自写样本","questions":[{"number":"1","id":"q","type":"short","question":"甲，乙：如何？","answer":["原文；答案"],"analysis":"解析（甲）"}]}"""
+    private val prefs get() = context.getSharedPreferences("shiroha_quiz_native", Context.MODE_PRIVATE)
+
+    @Before fun reset() {
+        QuizRepository.resetForTesting()
+        QuizRepository.init(context)
+    }
+
+    private fun decode(bytes: ByteArray, file: String) =
+        (QuestionImportAssetExtractor.decodeDetailed(context, bytes, file) as QuestionImportAssetExtractor.DecodeResult.Success).content
+
+    private fun preview(source: String, ext: String = "json"): ImportResult {
+        val file = "sample.$ext"
+        return NativeImportPreview.read(decode(source.toByteArray(), file).text, file).result
+    }
+
+    private fun save(result: ImportResult, target: String? = null) =
+        ReviewedImport("自写样本", "验收", target, result).confirm(context)
+
+    @Test fun utf8BomRoundTripPreservesChineseAndAnalysis() {
+        val bytes = ("\uFEFF" + json).toByteArray()
+        val original = bytes.copyOf()
+        val content = decode(bytes, "sample.json")
+        val preview = NativeImportPreview.read(content.text, "sample.json")
+        assertEquals("自写样本", preview.name)
+        save(preview.result)
+        QuizRepository.resetForTesting()
+        QuizRepository.init(context)
+        val q = QuizRepository.banks.last().questions.single()
+        assertEquals("甲，乙：如何？", q.question)
+        assertEquals("解析（甲）", q.analysis)
+        assertEquals(listOf("原文；答案"), q.answer)
+        assertArrayEquals(original, bytes)
+    }
+
+    @Test fun gbkRequiresPreviewAndKeepsOriginalBytes() {
+        val bytes = json.toByteArray(Charset.forName("GBK"))
+        val original = bytes.copyOf()
+        val option = decode(bytes, "sample.json").choices.first { it.label.contains("GB18030") }
+        assertEquals(json, option.text)
+        save(NativeImportPreview.read(option.text, "sample.json").result)
+        assertArrayEquals(original, bytes)
+    }
+
+    @Test fun fourByteGb18030SurvivesPreview() {
+        val source = json.replace("如何", "𠀀")
+        val bytes = source.toByteArray(Charset.forName("GB18030"))
+        val candidate = decode(bytes, "sample.json").choices.first()
+        assertEquals(source, candidate.text)
+        assertTrue(NativeImportPreview.read(candidate.text, "sample.json").result.questions.single().question.contains("𠀀"))
+    }
+
+    @Test fun reversibleMojibakeHasSeparateOriginalAndRepair() {
+        val mojibake = json.toByteArray().toString(Charsets.ISO_8859_1)
+        val content = decode(mojibake.toByteArray(), "sample.json")
+        assertEquals(mojibake, content.text)
+        assertEquals(mojibake, content.choices.first().text)
+        val repaired = content.choices.single { it.text == json }
+        assertEquals("甲，乙：如何？", NativeImportPreview.read(repaired.text, "sample.json").result.questions.single().question)
+    }
+
+    @Test fun damagedTextAndScansCannotBecomeQuestions() {
+        for ((bytes, name) in listOf("�".toByteArray() to "a.txt", byteArrayOf(0x81.toByte()) to "a.csv",
+                "%PDF-1.7".toByteArray() to "a.pdf")) {
+            assertTrue(QuestionImportAssetExtractor.decodeDetailed(context, bytes, name) is QuestionImportAssetExtractor.DecodeResult.Failure)
+        }
+    }
+
+    @Test fun csvReportsPhysicalLinesDuplicatesGapsRestartsAndSubquestions() {
+        val raw = "章节,题号,题干,答案,解析\r\n甲,1,\"原文，逗号,与\"\"引号\"\"\r\n第二行\",一,解析；甲\r\n甲,3,另题,二,\r\n" +
+            "乙,1,新章,三,\r\n乙,1-1,子题,四,\r\n乙,,无编号,五,\r\n乙,1-1,子题,四,"
+        val result = preview(raw, "csv")
+        val audit = result.diagnostics.audit!!
+        assertEquals(6, audit.recognized)
+        assertEquals(1, audit.duplicates)
+        assertEquals(0, audit.failed)
+        assertEquals(1, audit.gaps.size)
+        assertTrue(audit.gaps.single().contains("2–2"))
+        assertTrue(audit.rows[1].location.contains("第 4 行"))
+        assertEquals("原文，逗号,与\"引号\"\r\n第二行", result.questions.first().question)
+        assertEquals("", result.questions[4].number)
+        save(result)
+        assertEquals(6, QuizRepository.banks.last().questions.size)
+    }
+
+    @Test fun invalidRecordAndMalformedCsvNeverSavePartialBank() {
+        val old = prefs.all.toMap()
+        val result = preview("""[{"type":"short","question":"合法"},null,{"question":""}]""")
+        assertEquals(2, result.diagnostics.audit!!.failed)
+        assertTrue(runCatching { save(result) }.isFailure)
+        val csv = preview("题干,答案\n第一题,甲\n,乙\n第三题,丙,多列", "csv")
+        assertEquals(2, csv.diagnostics.audit!!.failed)
+        assertTrue(runCatching { save(csv) }.isFailure)
+        assertTrue(runCatching { preview("题干,答案\n\"未闭合,甲", "csv") }.exceptionOrNull()?.message.orEmpty().contains("2 行"))
+        assertEquals(old, prefs.all)
+    }
+
+    @Test fun invalidOptionKeysAndAnswerAreActionableBeforeWrite() {
+        val result = preview("""[{"number":"8","type":"single","question":"选择","options":[{"key":"A","text":"甲"},{"key":"A","text":"乙"}],"answer":["D"]}]""")
+        assertTrue(result.warnings.any { it.message.contains("重复键") })
+        assertTrue(result.warnings.any { it.message.contains("范围") })
+        assertTrue(runCatching { save(result) }.isFailure)
+    }
+
+    @Test fun previewAndDismissLeaveOldLibraryUnchanged() {
+        save(preview(json))
+        val banks = QuizRepository.banks.toList()
+        val snapshot = prefs.all.toMap()
+        ReviewedImport("取消", "测试", null, preview(json))
+        assertEquals(banks, QuizRepository.banks.toList())
+        assertEquals(snapshot, prefs.all)
+    }
+
+    @Test fun failedDiskCommitRestoresAppAndPreferences() {
+        save(preview(json))
+        val snapshot = prefs.all.toMap()
+        val old = QuizRepository.banks.toList()
+        val failing = object : ContextWrapper(context) {
+            var failNext = true
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                val real = super.getSharedPreferences(name, mode)
+                return object : SharedPreferences by real {
+                    override fun edit(): SharedPreferences.Editor {
+                        val e = real.edit()
+                        return object : SharedPreferences.Editor by e {
+                            override fun commit(): Boolean {
+                                val ok = e.commit()
+                                return if (failNext) { failNext = false; false } else ok
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val pending = ReviewedImport("失败", "", old.last().id, preview(json))
+        assertTrue(runCatching { pending.confirm(failing) }.isFailure)
+        assertEquals(old, QuizRepository.banks.toList())
+        assertEquals(snapshot, prefs.all)
+    }
+
+    @Test fun appendPreservesOldIdentityAndLearningKeys() {
+        val objective = """[{"id":"q","question":"选择甲","type":"single","options":["甲","乙"],"answer":["A"]}]"""
+        save(preview(objective))
+        val bank = QuizRepository.banks.last()
+        val saved = bank.questions.single()
+        assertTrue(QuizRepository.startPracticeSession(1, setOf(saved.type), randomize = false))
+        QuizRepository.toggleAnswer("B", false)
+        assertFalse(QuizRepository.submitPracticeQuestion()!!.correct)
+        QuizRepository.toggleCurrentPracticeFavorite(context)
+        QuizRepository.completePracticeSession()
+        val history = listOf("study_records", "wrong_book", "favorite_questions").associateWith { key ->
+            prefs.getString(key, null).also { assertTrue(key, !it.isNullOrBlank() && it != "[]") }
+        }
+        save(preview(objective), bank.id)
+        val questions = QuizRepository.banks.last().questions
+        assertEquals(saved, questions.first())
+        assertNotEquals(saved.id, questions.last().id)
+        history.forEach { (k, v) -> assertEquals(v, prefs.getString(k, null)) }
+    }
+
+    @Test fun dualFileDisjointNumbersAreNotAssignedByPosition() {
+        val question = "1. 选择一个颜色？\nA. 红色\nB. 蓝色"
+        val result = NativeImportPreview.read(question, "q.txt", "9. B").result
+        assertTrue(result.questions.single().answer.isEmpty())
+        assertTrue(result.diagnostics.audit?.exact == false)
+    }
+
+    @Test fun textChildrenAndOutOfOrderNumbersStayDistinct() {
+        val source = "1-1. 【简答题】简述甲？\n答案：甲\n1-2. 【简答题】简述乙？\n答案：乙"
+        val result = preview(source, "txt")
+        assertEquals(listOf("1-1", "1-2"), result.questions.map { it.number })
+        assertEquals(0, result.diagnostics.audit!!.failed)
+        save(result)
+        val unordered = preview("题号,题干,答案\n1,甲题,甲\n3,丙题,丙\n2,乙题,乙", "csv")
+        assertTrue(unordered.diagnostics.audit!!.gaps.isEmpty())
+    }
+
+    @Test fun csvWithInvalidMixedAnswerCannotSilentlySaveSubset() {
+        val r = preview("题号,题干,A,B,答案\n1,选出正确项,甲,乙,\"A,Z\"", "csv")
+        assertEquals(listOf("A,Z"), r.questions.single().answer)
+        assertTrue(runCatching { save(r) }.isFailure)
+    }
+
+    @Test fun dualCsvAmbiguousRepeatedNumbersStayUnanswered() {
+        val source = "章节,题号,题干,A,B\n甲,1,选甲,甲,乙\n乙,1,选乙,甲,乙"
+        val r = NativeImportPreview.read(source, "questions.csv", "1. B").result
+        assertEquals(2, r.questions.size)
+        assertTrue(r.questions.all { it.answer.isEmpty() })
+        assertTrue(r.warnings.any { it.message.contains("匹配") })
+    }
+
+    @Test fun officeDocumentsReachPreviewAndDisk() {
+        fun office(part: String, xml: String, ext: String): ImportResult {
+            val bytes = java.io.ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(bytes).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry(part))
+                zip.write(xml.toByteArray())
+                zip.closeEntry()
+            }
+            val content = decode(bytes.toByteArray(), "sample.$ext")
+            return NativeImportPreview.read(content.text, "sample.$ext", images = content.images).result
+        }
+        val doc = office("word/document.xml", "<w:document><w:body><w:p><w:r><w:t>1. 【简答题】简述甲？</w:t></w:r></w:p><w:p><w:r><w:t>答案：乙</w:t></w:r></w:p></w:body></w:document>", "docx")
+        val cells = listOf(listOf("题干", "答案"), listOf("表格题", "乙")).mapIndexed { i, row ->
+            "<row r=\"${i + 1}\">" + row.mapIndexed { j, cell ->
+                "<c r=\"${'A' + j}${i + 1}\" t=\"inlineStr\"><is><t>$cell</t></is></c>"
+            }.joinToString("") + "</row>"
+        }.joinToString("")
+        val sheet = office("xl/worksheets/sheet1.xml", "<worksheet><sheetData>$cells</sheetData></worksheet>", "xlsx")
+        for (r in listOf(doc, sheet)) {
+            assertEquals(listOf("乙"), r.questions.single().answer)
+            save(r)
+        }
+    }
+
+    @Test fun missingImageReferenceIsVisibleInPreview() {
+        val result = preview("""[{"question":"题图题","type":"short","images":[{"localPath":"assets/absent.png"}]}]""")
+        assertTrue(result.warnings.any { it.message.contains("图片引用") })
+        assertEquals("assets/absent.png", result.questions.single().images.single().localPath)
+    }
+}

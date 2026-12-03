@@ -24,13 +24,12 @@ object DualFileMerger {
             mergeByTypeAndNumber(questions, answers),
             mergeByChapterAndNumber(questions, answers)
         )
-        val sequenceCandidate = mergeBySequence(questions, answers)
-        val candidates = if (hasQuestionAnswerNumberOverlap(questions, answers)) {
-            // When both sides carry explicit matching numbers, keep number-based merges authoritative.
-            // Sequence merge is only a fallback for truly unnumbered or non-overlapping answer sources.
+
+        val candidates = if (questions.any { it.number.isNotBlank() } && answers.any { it.number.isNotBlank() }) {
+            // Explicit but disjoint numbers cannot justify a positional match.
             numberCandidates
         } else {
-            numberCandidates + sequenceCandidate
+            numberCandidates + mergeBySequence(questions, answers)
         }
         return candidates.maxByOrNull { candidate ->
             val validation = ImportValidator.validate(candidate.questions)
@@ -38,36 +37,24 @@ object DualFileMerger {
         } ?: mergeByNumber(questions, answers)
     }
 
-    private fun hasQuestionAnswerNumberOverlap(
-        questions: List<Question>,
-        answers: List<ParsedAnswerEntry>
-    ): Boolean {
-        val questionNumbers = questions
-            .mapNotNull { normalizeMergeNumber(it.number) }
-            .toSet()
-        if (questionNumbers.isEmpty()) return false
-        return answers.any { entry ->
-            normalizeMergeNumber(entry.number)?.let { it in questionNumbers } == true
-        }
-    }
-
-    private fun normalizeMergeNumber(raw: String): String? {
-        val value = raw.trim().substringBefore('-').trimStart('0')
-        return value.ifBlank { "0" }.takeIf { normalized ->
-            normalized.all { char -> char.isDigit() } && normalized != "0"
-        }
+    private fun compatible(question: Question, answer: ParsedAnswerEntry): Boolean {
+        val chapter = ChapterScopeParser.normalizeChapter(question.category)
+        val answerChapter = ChapterScopeParser.normalizeChapter(answer.category)
+        return (chapter.isBlank() || answerChapter.isBlank() || chapter == answerChapter) &&
+            (answer.type == null || answer.type == question.type)
     }
 
     fun mergeByNumber(
         questions: List<Question>,
         answers: List<ParsedAnswerEntry>
     ): MergeResult {
-        val answerMap = answers.groupBy { it.number }.mapValues { it.value.first() }
+        val counts = questions.groupingBy { it.number }.eachCount()
+        val answerMap = answers.groupBy { it.number }
         val used = mutableSetOf<ParsedAnswerEntry>()
         val warnings = mutableListOf<ImportWarning>()
 
         val mergedQuestions = questions.map { question ->
-            val matched = answerMap[question.number]
+            val matched = answerMap[question.number]?.singleOrNull()?.takeIf { counts[question.number] == 1 && compatible(question, it) }
             if (matched == null) {
                 warnings += ImportWarning(WarningLevel.WARNING, question.number, "未匹配到对应答案")
                 question
@@ -91,12 +78,14 @@ object DualFileMerger {
         val typedAnswers = answers.filter { it.type != null }
         if (typedAnswers.isEmpty()) return mergeByNumber(questions, answers).copy(name = "按题型分组题号合并")
 
-        val answerMap = typedAnswers.groupBy { (it.type ?: QuestionType.SINGLE) to it.number }.mapValues { it.value.first() }
+        val counts = questions.groupingBy { it.type to it.number }.eachCount()
+        val answerMap = typedAnswers.groupBy { it.type to it.number }
         val used = mutableSetOf<ParsedAnswerEntry>()
         val warnings = mutableListOf<ImportWarning>()
 
         val mergedQuestions = questions.map { question ->
-            val matched = answerMap[question.type to question.number]
+            val key = question.type to question.number
+            val matched = answerMap[key]?.singleOrNull()?.takeIf { counts[key] == 1 && compatible(question, it) }
             if (matched == null) {
                 warnings += ImportWarning(WarningLevel.WARNING, question.number, "未在对应题型分组中匹配到答案")
                 question
@@ -139,11 +128,15 @@ object DualFileMerger {
         val mergedQuestions = mutableListOf<Question>()
 
         groupPairs.forEach { (questionGroup, answerGroup) ->
-            val answerMap = answerGroup.groupBy { Key(it.type, it.number) }.mapValues { it.value.first() }
-            val fallbackAnswerMap = answerGroup.groupBy { Key(null, it.number) }.mapValues { it.value.first() }
+            val answerMap = answerGroup.groupBy { Key(it.type, it.number) }
+            val fallbackAnswerMap = answerGroup.groupBy { Key(null, it.number) }
             questionGroup.forEach { question ->
-                val matched = answerMap[Key(question.type, question.number)]
-                    ?: fallbackAnswerMap[Key(null, question.number)]
+                val chapter = ChapterScopeParser.normalizeChapter(question.category)
+                val sameChapter = chapter == ChapterScopeParser.normalizeChapter(answerGroup.first().category) ||
+                    (chapter.isBlank() && questionGroups.size == answerGroups.size)
+                val matched = if (sameChapter && questionGroup.count { it.number == question.number } == 1) {
+                    (answerMap[Key(question.type, question.number)] ?: fallbackAnswerMap[Key(null, question.number)])?.singleOrNull()
+                } else null
                 if (matched == null) {
                     warnings += ImportWarning(WarningLevel.WARNING, question.number, "未在对应章节中匹配到答案")
                     mergedQuestions += question
@@ -267,8 +260,9 @@ object DualFileMerger {
             return AnswerTokenParser.parseJudgeAnswer(answer.joinToString(",")).ifEmpty { answer }
         }
         if (question.type == QuestionType.SINGLE || question.type == QuestionType.MULTIPLE) {
-            val optionKeys = question.options.map { it.key.uppercase() }
-            val normalized = AnswerTokenParser.parseObjectiveAnswers(answer.joinToString(","), optionKeys)
+            val raw = answer.joinToString(",")
+            val normalized = if (AnswerTokenParser.isAllChoiceAnswerText(raw)) question.options.map { it.key.uppercase() }
+                else AnswerTokenParser.parseObjectiveAnswers(raw)
             if (normalized.isNotEmpty()) return normalized
         }
         return answer

@@ -105,7 +105,8 @@ import com.yiqiu.shirohaquiz.diagnostics.DiagnosticEvent
 import com.yiqiu.shirohaquiz.diagnostics.DiagnosticFileType
 import com.yiqiu.shirohaquiz.diagnostics.DiagnosticReport
 import com.yiqiu.shirohaquiz.document.DocumentImportDraft
-import com.yiqiu.shirohaquiz.importer.model.ImportDiagnostics
+import com.yiqiu.shirohaquiz.importer.parser.EncodingPreview
+import com.yiqiu.shirohaquiz.importer.parser.NativeImportPreview as PagePreview
 import com.yiqiu.shirohaquiz.importer.model.ImportResult
 import com.yiqiu.shirohaquiz.importer.model.ImportWarning
 import com.yiqiu.shirohaquiz.importer.model.ClozeSupport
@@ -218,6 +219,12 @@ internal fun ImportScreen(
     var newBankName by rememberSaveable { mutableStateOf("导入题库") }
     var appendTargetBankId by rememberSaveable { mutableStateOf<String?>(null) }
 
+    var pendingEncoding by remember { mutableStateOf<List<EncodingPreview>>(emptyList()) }
+    var encodingForAnswers by remember { mutableStateOf(false) }
+    var encodingFile by remember { mutableStateOf("") }
+    var pendingSave by remember { mutableStateOf<ReviewedImport?>(null) }
+    var readWarnings by sourceDraft.readWarnings
+
     LaunchedEffect(selectedFileName) {
         val defaultBankName = defaultImportBankName(selectedFileName)
         if (newBankName.isBlank() || newBankName == "导入题库" || newBankName == "未选择文件") {
@@ -252,7 +259,7 @@ internal fun ImportScreen(
         aiTaskSheetModeName = null
         aiBatchState = null
         aiStopRequested = false
-        if (clearImages) { importedImages = emptyList(); importedImageAssignments = emptyMap(); ocrImportActive = false }
+        if (clearImages) { readWarnings = emptyList(); importedImages = emptyList(); importedImageAssignments = emptyMap(); ocrImportActive = false }
     }
 
     LaunchedEffect(ocrImportDraft?.id) {
@@ -601,9 +608,9 @@ internal fun ImportScreen(
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || isImportBusy) return@rememberLauncherForActivityResult
-        selectedFileName = queryFileName(context, uri)
-        val fileType = DiagnosticFileType.fromName(selectedFileName)
-        val fileSizeCheck = checkImportFileSize(context, uri, selectedFileName)
+        val pickedName = queryFileName(context, uri)
+        val fileType = DiagnosticFileType.fromName(pickedName)
+        val fileSizeCheck = checkImportFileSize(context, uri, pickedName)
         if (fileSizeCheck.blockMessage != null) {
             DiagnosticReport.record(DiagnosticEvent.IMPORT_SIZE_LIMIT, fileType)
             statusText = fileSizeCheck.blockMessage
@@ -612,13 +619,12 @@ internal fun ImportScreen(
         }
         isImportBusy = true
         busyText = "正在读取题库文件……"
-        statusText = fileSizeCheck.warnMessage ?: "正在读取：$selectedFileName"
+        statusText = fileSizeCheck.warnMessage ?: "正在读取：$pickedName"
         isStatusWarn = fileSizeCheck.warnMessage != null
-        clearParsedResult(clearImages = true)
         importScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    readImportedContent(context, uri, selectedFileName)
+                    readImportedContent(context, uri, pickedName)
                 }
             }
             isImportBusy = false
@@ -628,17 +634,24 @@ internal fun ImportScreen(
             }) {
                 is QuestionImportAssetExtractor.DecodeResult.Success -> {
                     val content = decodeResult.content
-                    if (content.text.isBlank()) {
+                    if (content.choices.isNotEmpty()) {
+                        encodingForAnswers = false
+                        encodingFile = pickedName
+                        pendingEncoding = content.choices
+                    } else if (content.text.isBlank()) {
                         statusText = "已读取文件，但没有发现可用文本内容。请确认文档不是空白、扫描图片或旧版 xls。"
                         isStatusWarn = true
                     } else {
+                        clearParsedResult(clearImages = true)
+                        readWarnings = content.warnings
+                        selectedFileName = pickedName
                         rawText = content.text
                         importedImages = content.images
                         rawTextEditorExpanded = content.text.length <= LARGE_TEXT_PREVIEW_THRESHOLD
                         statusText = if (content.images.isNotEmpty()) {
-                            "已读取：$selectedFileName，含 ${content.images.size} 张图片。"
+                            "已读取：$pickedName，含 ${content.images.size} 张图片。"
                         } else {
-                            "已读取：$selectedFileName。"
+                            "已读取：$pickedName。"
                         }
                         if (content.warnings.isNotEmpty()) {
                             statusText += " ${content.warnings.take(3).joinToString("；")}" +
@@ -658,9 +671,9 @@ internal fun ImportScreen(
 
     val answerFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || isImportBusy) return@rememberLauncherForActivityResult
-        selectedAnswerFileName = queryFileName(context, uri)
-        val fileType = DiagnosticFileType.fromName(selectedAnswerFileName)
-        val fileSizeCheck = checkImportFileSize(context, uri, selectedAnswerFileName)
+        val pickedName = queryFileName(context, uri)
+        val fileType = DiagnosticFileType.fromName(pickedName)
+        val fileSizeCheck = checkImportFileSize(context, uri, pickedName)
         if (fileSizeCheck.blockMessage != null) {
             DiagnosticReport.record(DiagnosticEvent.IMPORT_SIZE_LIMIT, fileType)
             statusText = fileSizeCheck.blockMessage
@@ -669,12 +682,12 @@ internal fun ImportScreen(
         }
         isImportBusy = true
         busyText = "正在读取答案文件……"
-        statusText = fileSizeCheck.warnMessage ?: "正在读取答案文件：$selectedAnswerFileName"
+        statusText = fileSizeCheck.warnMessage ?: "正在读取答案文件：$pickedName"
         isStatusWarn = fileSizeCheck.warnMessage != null
         importScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    readImportedText(context, uri, selectedAnswerFileName)
+                    readImportedText(context, uri, pickedName)
                 }
             }
             isImportBusy = false
@@ -684,14 +697,19 @@ internal fun ImportScreen(
             }) {
                 is TextImportDecoder.DecodeResult.Success -> {
                     val text = decodeResult.text
-                    if (text.isBlank()) {
+                    if (decodeResult.choices.isNotEmpty()) {
+                        encodingForAnswers = true
+                        encodingFile = pickedName
+                        pendingEncoding = decodeResult.choices
+                    } else if (text.isBlank()) {
                         statusText = "已读取答案文件，但没有发现可用文本内容。请确认文件不是空白、扫描图片或旧版 xls。"
                         isStatusWarn = true
                     } else {
+                        selectedAnswerFileName = pickedName
                         answerText = text
                         answerTextEditorExpanded = text.length <= LARGE_TEXT_PREVIEW_THRESHOLD
                         clearParsedResult()
-                        statusText = "已读取答案文件：$selectedAnswerFileName。"
+                        statusText = "已读取答案文件：$pickedName。"
                         isStatusWarn = false
                     }
                 }
@@ -702,6 +720,42 @@ internal fun ImportScreen(
                 }
             }
         }
+    }
+
+    if (pendingEncoding.isNotEmpty()) {
+        EncodingChoiceDialog(pendingEncoding, onCancel = { pendingEncoding = emptyList() }) { choice ->
+            clearParsedResult(clearImages = !encodingForAnswers)
+            if (encodingForAnswers) {
+                selectedAnswerFileName = encodingFile
+                answerText = choice.text
+                answerTextEditorExpanded = choice.text.length <= LARGE_TEXT_PREVIEW_THRESHOLD
+            } else {
+                selectedFileName = encodingFile
+                rawText = choice.text
+                rawTextEditorExpanded = choice.text.length <= LARGE_TEXT_PREVIEW_THRESHOLD
+                readWarnings = emptyList()
+            }
+            statusText = "已采用 ${choice.label}，源文件保留。请核对后解析。"
+            isStatusWarn = false
+            pendingEncoding = emptyList()
+        }
+    }
+
+    pendingSave?.let { request ->
+        AlertDialog(onDismissRequest = { pendingSave = null },
+            title = { Text("确认保存题库") },
+            text = { Text("将 ${request.preview.questions.size} 题${if (request.targetId == null) "保存至新题库" else "追加至"}「${request.name}」。") },
+            confirmButton = { TextButton(onClick = {
+                pendingSave = null
+                runCatching { request.confirm(context) }.onSuccess {
+                    if (ocrImportActive) DocumentRecognitionManager.onQuestionBankImportSaved()
+                    onImportSaved()
+                }.onFailure {
+                    statusText = (it as? IllegalArgumentException)?.message ?: "保存失败，请检查存储空间后重试。"
+                    isStatusWarn = true
+                }
+            }) { Text("确认保存") } },
+            dismissButton = { TextButton(onClick = { pendingSave = null }) { Text("取消") } })
     }
 
     fun startParse() {
@@ -716,6 +770,7 @@ internal fun ImportScreen(
             return
         }
 
+        val sourceName = selectedFileName
         val rawSnapshot = rawText
         val answerSnapshot = answerText
         val imagesSnapshot = importedImages
@@ -729,52 +784,22 @@ internal fun ImportScreen(
         importScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.Default) {
-                    val jsonPreview = if (!dualSnapshot) QuizRepository.parseImportJsonPreview(rawSnapshot) else null
-                    if (jsonPreview != null && jsonPreview.banks.size > 1) {
-                        throw IllegalArgumentException("${jsonPreview.message} 请在 我的 → 数据管理 → 导入题库 中导入多题库 JSON / 备份包。")
-                    }
-                    val jsonBank = jsonPreview?.banks?.singleOrNull()
-                    val parsedResult = if (jsonBank != null) {
-                        ImportResult(
-                            questions = jsonBank.questions,
-                            strategyName = "JSON题库导入",
-                            warnings = emptyList(),
-                            diagnostics = ImportDiagnostics(
-                                normalizedLength = rawSnapshot.length,
-                                blockCount = jsonBank.questions.size,
-                                answeredCount = jsonBank.questions.count { it.answer.isNotEmpty() },
-                                candidateCount = 1,
-                                notes = listOf(jsonPreview.message)
-                            )
-                        )
-                    } else if (dualSnapshot) {
-                        QuizImportParser.parseDualText(rawSnapshot, answerSnapshot)
-                    } else {
-                        QuizImportParser.parseStandardText(rawSnapshot)
-                    }
-                    val finalResult = if (jsonBank == null && imagesSnapshot.isNotEmpty()) {
-                        QuestionImageBinder.attach(parsedResult, imagesSnapshot)
-                    } else {
-                        parsedResult
-                    }
-                    finalResult to jsonPreview
+                    PagePreview.read(rawSnapshot, sourceName, answerSnapshot.takeIf { dualSnapshot }, imagesSnapshot)
                 }
             }
             isImportBusy = false
-            result.onSuccess { (finalResult, jsonPreview) ->
-                if (finalResult.questions.isEmpty()) {
-                    DiagnosticReport.record(DiagnosticEvent.IMPORT_NO_QUESTIONS, fileType)
+            result.onSuccess { preview ->
+                if (rawText != rawSnapshot || answerText != answerSnapshot || useDualImport != dualSnapshot || selectedFileName != sourceName) {
+                    statusText = "原文已经更改，请重新解析。"
+                    isStatusWarn = true
+                    return@onSuccess
                 }
-                val jsonBank = jsonPreview?.banks?.singleOrNull()
-                if (jsonBank != null) {
-                    newBankName = jsonBank.name.ifBlank { defaultImportBankName(selectedFileName) }
-                    newBankGroupName = jsonBank.groupName.ifBlank { DEFAULT_BANK_GROUP_NAME }
-                }
-                applyParsedResult(finalResult)
-                if (jsonPreview != null && jsonBank != null) {
-                    statusText = jsonPreview.message
-                    isStatusWarn = false
-                }
+                val finalResult = preview.result
+                if (finalResult.questions.isEmpty()) DiagnosticReport.record(DiagnosticEvent.IMPORT_NO_QUESTIONS, fileType)
+                if (preview.name.isNotBlank()) newBankName = preview.name
+                if (preview.group.isNotBlank()) newBankGroupName = preview.group
+                applyParsedResult(finalResult.copy(warnings = finalResult.warnings +
+                    readWarnings.map { ImportWarning(WarningLevel.WARNING, null, it) }))
             }.onFailure { error ->
                 DiagnosticReport.record(DiagnosticEvent.IMPORT_PARSE_FAILED, fileType, error)
                 statusText = "解析失败：${error.message ?: "请检查题库文件格式"}"
@@ -1762,11 +1787,7 @@ internal fun ImportScreen(
                                 onClick = {
                                     val cleanGroupName = newBankGroupName.trim().ifBlank { DEFAULT_BANK_GROUP_NAME }
                                     val bankName = newBankName.trim().ifBlank { defaultImportBankName(selectedFileName) }
-                                    QuizRepository.importBank(context, bankName, editableQuestions, cleanGroupName)
-                                    statusText = "已新建题库：$cleanGroupName / $bankName，共 ${editableQuestions.size} 题。"
-                                    isStatusWarn = false
-                                    if (ocrImportActive) DocumentRecognitionManager.onQuestionBankImportSaved()
-                                    onImportSaved()
+                                    pendingSave = ReviewedImport(bankName, cleanGroupName, null, displayResult)
                                 }
                             )
                         }
@@ -1805,18 +1826,7 @@ internal fun ImportScreen(
                                     enabled = appendTargetBank != null,
                                     onClick = {
                                         val target = appendTargetBank ?: return@ActionPillButton
-                                        val oldCount = target.questions.size
-                                        val success = QuizRepository.appendQuestionsToBank(context, target.id, editableQuestions)
-                                        statusText = if (success) {
-                                            "已追加到：${bankDisplayPath(target.groupName, target.name)}，新增 ${editableQuestions.size} 题，当前共 ${oldCount + editableQuestions.size} 题。"
-                                        } else {
-                                            "追加失败：没有找到目标题库。"
-                                        }
-                                        isStatusWarn = !success
-                                        if (success) {
-                                            if (ocrImportActive) DocumentRecognitionManager.onQuestionBankImportSaved()
-                                            onImportSaved()
-                                        }
+                                        pendingSave = ReviewedImport(target.name, target.groupName, target.id, displayResult)
                                     }
                                 )
                             }
@@ -3105,6 +3115,29 @@ private fun NativeImportSummary(
             if (aiAnalyzedCount > 0) StatusChip("AI已尝试解析：$aiAnalyzedCount", selected = true)
             if (aiAnalysisAppliedCount > 0) StatusChip("AI已补解析：$aiAnalysisAppliedCount", selected = true)
         }
+        result.diagnostics.audit?.let { audit ->
+            val questions = remember(result.questions) { result.questions.associateBy { it.id } }
+            val removed = audit.rows.count { it.question != null && it.question.id !in questions }
+            Text("来源可识别 ${audit.recognized} · 解析成功 ${audit.recognized - audit.failed} · 失败 ${audit.failed} · 重复 ${audit.duplicates}（保留）")
+            Text("非题行跳过 ${audit.skipped} · 人工移除 $removed · 待保存 ${questions.size}")
+            if (!audit.exact) Text("仅统计已识别的文字或题块，无法判定原试卷总量。请核对扫描页、子题及未编号段落。")
+            var page by remember(audit) { mutableIntStateOf(0) }
+            val lines = remember(audit, questions) { audit.gaps + audit.rows.map { row ->
+                val q = row.question?.let { questions[it.id] }
+                val detail = when {
+                    row.problem.isNotEmpty() -> row.problem
+                    q == null -> "已人工移除"
+                    else -> (ImportValidator.validate(listOf(q)).map { it.message } +
+                        listOfNotNull("未提供解析".takeIf { q.analysis.isBlank() })).joinToString("；").ifBlank { "已解析" }
+                }
+                row.location + " · " + detail + row.duplicateOf?.let { "；源记录内容与 $it 相同，已保留" }.orEmpty()
+            } }
+            lines.subList((page * 12).coerceAtMost(lines.size), ((page + 1) * 12).coerceAtMost(lines.size)).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (lines.size > 12) Row {
+                TextButton(onClick = { page-- }, enabled = page > 0) { Text("上一页") }
+                TextButton(onClick = { page++ }, enabled = (page + 1) * 12 < lines.size) { Text("下一页") }
+            }
+        }
         if (result.warnings.isNotEmpty()) {
             val (globalWarnings, questionWarnings) = result.warnings.partition { warning ->
                 result.questions.none { question -> warningBelongsToQuestion(warning, question) }
@@ -4276,6 +4309,7 @@ private fun String.withImportWarningQuestionId(questionId: String): String {
 private fun isReplaceableLocalImportWarning(warning: ImportWarning): Boolean {
     val message = displayImportWarningMessage(warning.message)
     return message in replaceableLocalImportWarningMessages ||
+        message in setOf("选项有空值或重复键", "图片引用在本机不可读，请核对原图或使用完整备份 ZIP", "解析含不可逆替换字符，请重新导出") ||
         message.startsWith("同一分区/题型内题号重复") ||
         isMultiBlankLocalWarning(message)
 }
@@ -4868,6 +4902,21 @@ private fun typeLabel(type: QuestionType): String = when (type) {
     QuestionType.CLOZE -> "完形填空"
     QuestionType.BLANK -> "填空题"
     QuestionType.SHORT -> "简答题"
+}
+
+@Composable
+private fun EncodingChoiceDialog(choices: List<EncodingPreview>, onCancel: () -> Unit, onChoose: (EncodingPreview) -> Unit) {
+    var index by remember(choices) { mutableIntStateOf(0) }
+    AlertDialog(onDismissRequest = onCancel, title = { Text("选择编码并核对预览") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                choices.forEachIndexed { i, option ->
+                    TextButton(onClick = { index = i }) { Text(if (i == index) "✓ ${option.label}" else option.label) }
+                }
+                Text(choices[index].text.take(1200))
+            }
+        }, confirmButton = { TextButton(onClick = { onChoose(choices[index]) }) { Text("使用此文本") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("取消") } })
 }
 
 private fun queryFileName(context: Context, uri: Uri): String {

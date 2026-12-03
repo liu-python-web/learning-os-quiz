@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.yiqiu.shirohaquiz.importer.model.QuestionImage
+import com.yiqiu.shirohaquiz.importer.parser.EncodingPreview
 import com.yiqiu.shirohaquiz.importer.parser.ExcelQuestionTableParser
 import com.yiqiu.shirohaquiz.importer.parser.QuestionTextNormalizer
 import com.yiqiu.shirohaquiz.importer.parser.TextImportDecoder
@@ -27,7 +28,8 @@ object QuestionImportAssetExtractor {
     data class ImportedContent(
         val text: String,
         val images: List<ExtractedImportImage> = emptyList(),
-        val warnings: List<String> = emptyList()
+        val warnings: List<String> = emptyList(),
+        val choices: List<EncodingPreview> = emptyList()
     )
 
     sealed class DecodeResult {
@@ -243,7 +245,7 @@ object QuestionImportAssetExtractor {
 
     private fun TextImportDecoder.DecodeResult.toImportedContentResult(): DecodeResult {
         return when (this) {
-            is TextImportDecoder.DecodeResult.Success -> DecodeResult.Success(ImportedContent(text))
+            is TextImportDecoder.DecodeResult.Success -> DecodeResult.Success(ImportedContent(text, choices = choices))
             is TextImportDecoder.DecodeResult.Failure -> DecodeResult.Failure(userMessage, technicalMessage)
         }
     }
@@ -258,7 +260,7 @@ object QuestionImportAssetExtractor {
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     if (entry.isDirectory) continue
-                    if (size >= maxEntries) break
+                    require(size < maxEntries) { "文档条目超过上限" }
                     val name = SafeZipReader.normalizeEntryName(entry.name)
                     val data = SafeZipReader.readEntryBytes(
                         zip = zip,

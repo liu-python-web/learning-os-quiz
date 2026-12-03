@@ -667,49 +667,70 @@ object QuizRepository {
         questions: List<Question>,
         groupName: String = DEFAULT_BANK_GROUP_NAME
     ) {
-        appContext = context.applicationContext
-        val cleanGroupName = normalizeBankGroupName(groupName)
-        val cleanName = uniqueBankNameInGroup(name.trim().ifBlank { "导入题库" }, cleanGroupName)
-        val importedAssetDir = File(context.filesDir, "question_assets/import_json_${System.currentTimeMillis()}").apply { mkdirs() }
-        val bank = sanitizeBank(
-            QuizBank(
-                id = "bank_${System.currentTimeMillis()}",
-                name = cleanName,
-                questions = questions.map { question ->
-                    normalizeImportedQuestionAssets(question, emptyMap(), importedAssetDir)
-                },
-                groupName = cleanGroupName
-            )
-        )
-        banks += bank
-        activeBankId = bank.id
-        practiceScopeType = PRACTICE_SCOPE_BANK
-        practiceScopeValue = bank.id
-        resetPracticeState()
-        resetExam()
-        persist()
+        saveReviewedBank(context, name, groupName, null, questions)
     }
 
     fun appendQuestionsToBank(context: Context, bankId: String, newQuestions: List<Question>): Boolean {
-        appContext = context.applicationContext
-        val bankIndex = banks.indexOfFirst { it.id == bankId }
-        if (bankIndex < 0) return false
-        val bank = banks[bankIndex]
-        val importedAssetDir = File(context.filesDir, "question_assets/import_json_${System.currentTimeMillis()}").apply { mkdirs() }
-        val appendedQuestions = sanitizeBank(
-            bank.copy(
-                questions = bank.questions + newQuestions.map { question ->
-                    normalizeImportedQuestionAssets(question, emptyMap(), importedAssetDir)
-                }
-            )
-        ).questions
-        banks[bankIndex] = bank.copy(questions = appendedQuestions)
-        if (activeBankId == bankId) {
-            resetPracticeState()
-            resetExam()
-        }
-        persist()
+        if (banks.none { it.id == bankId }) return false
+        saveReviewedBank(context, "", "", bankId, newQuestions)
         return true
+    }
+
+    /** Stage new questions independently. Publish to Compose only after a checked, synchronous commit. */
+    @Synchronized
+    internal fun saveReviewedBank(context: Context, name: String, group: String, targetId: String?, questions: List<Question>) {
+        require(questions.isNotEmpty()) { "没有可保存的题目" }
+        val target = targetId?.let { id -> requireNotNull(banks.find { it.id == id }) { "目标题库已移除" } }
+        val assetDir = File(context.filesDir, "question_assets/import_json_${UUID.randomUUID()}")
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val usedIds = target?.questions.orEmpty().mapTo(mutableSetOf()) { it.id }
+        val newBank = try {
+            val additions = questions.mapIndexed { index, question ->
+                val id = question.id.takeIf { it.isNotBlank() && usedIds.add(it) } ?: generateUniqueQuestionId(usedIds)
+                val embeds = embeddedDataImageRegex.findAll(question.question).count()
+                val inline = embeds > 0 || question.images.any { it.localPath.startsWith("data:image/", true) }
+                val dir = File(assetDir, index.toString())
+                if (inline) check(dir.mkdirs()) { "无法创建题图目录" }
+                val converted = normalizeImportedQuestionAssets(question.copy(id = id), emptyMap(), dir)
+                check(converted.images.size >= question.images.size + embeds &&
+                    converted.images.none { it.localPath.startsWith("data:image/", true) }) { "题图未完整保存" }
+                sanitizeQuestion(converted)
+            }
+            val groupName = normalizeBankGroupName(group)
+            val bank = target?.copy(questions = target.questions + additions) ?: QuizBank(
+                id = "bank_${UUID.randomUUID()}", name = uniqueBankNameInGroup(name.trim().ifBlank { "导入题库" }, groupName),
+                groupName = groupName, questions = additions)
+            val nextBanks = if (target == null) banks + bank else banks.map { if (it.id == target.id) bank else it }
+            val activate = target == null && practiceQuestions.isEmpty() && examQuestions.isEmpty()
+            val values = mutableMapOf(KEY_BANKS to banksToJson(nextBanks))
+            if (activate) {
+                values[KEY_ACTIVE_BANK_ID] = bank.id
+                values[KEY_PRACTICE_SCOPE_TYPE] = PRACTICE_SCOPE_BANK
+                values[KEY_PRACTICE_SCOPE_VALUE] = bank.id
+            }
+            val previous = values.keys.associateWith { prefs.getString(it, null) }
+            val edit = prefs.edit()
+            values.forEach { (key, value) -> edit.putString(key, value) }
+            if (!edit.commit()) {
+                // Android updates its preferences memory cache before the disk write completes.
+                val restore = prefs.edit()
+                previous.forEach { (key, value) -> restore.putString(key, value) }
+                restore.commit()
+                error("本地存储写入失败")
+            }
+            if (activate) {
+                activeBankId = bank.id
+                practiceScopeType = PRACTICE_SCOPE_BANK
+                practiceScopeValue = bank.id
+            }
+            bank
+        } catch (e: Exception) {
+            assetDir.deleteRecursively()
+            DiagnosticReport.record(DiagnosticEvent.LOCAL_DATA_WRITE_FAILED, failure = e)
+            throw e
+        }
+        appContext = context.applicationContext
+        if (target == null) banks.add(newBank) else banks[banks.indexOf(target)] = newBank
     }
 
     fun setActiveBank(context: Context, bankId: String) {
@@ -6015,7 +6036,7 @@ object QuizRepository {
             .filter { it.isNotBlank() }
     }
 
-    private fun parseQuestion(questionJson: JSONObject): Question {
+    internal fun parseQuestion(questionJson: JSONObject): Question {
         val questionType = parseQuestionType(questionJson.optString("type"))
         val optionsArray = questionJson.optJSONArray("options")
         val optionsObject = questionJson.optJSONObject("options")

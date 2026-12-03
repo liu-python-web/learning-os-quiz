@@ -10,7 +10,7 @@ import com.yiqiu.shirohaquiz.importer.model.QuestionType
  * 不改写普通选择题或阅读理解。无法确定的答案留空，并给出警告。
  */
 object ClozeQuestionParser {
-    data class Extraction(val remainingText: String, val questions: List<Question>)
+    data class Extraction(val remainingText: String, val questions: List<Question>, val sourceRanges: List<IntRange> = emptyList())
 
     private val heading = Regex(
         """^\s*(?:(?:第?[一二三四五六七八九十0-9]+)\s*[、.．:：)]\s*)?(?:英语)?(?:完形填空|完型填空|Cloze\s*(?:Test|Passage)?)(?:\s*[（(].*[)）])?\s*[:：.]?\s*$""",
@@ -33,6 +33,7 @@ object ClozeQuestionParser {
         val lines = text.lines()
         val consumed = BooleanArray(lines.size)
         val questions = mutableListOf<Question>()
+        val sourceRanges = mutableListOf<IntRange>()
         var cursor = 0
         while (cursor < lines.size) {
             if (!heading.matches(lines[cursor].trim())) {
@@ -48,13 +49,15 @@ object ClozeQuestionParser {
             val parsed = parseBlock(lines.subList(begin, end), separateAnswerText)
             if (parsed != null) {
                 questions += parsed
+                sourceRanges += begin until end
                 for (index in begin until end) consumed[index] = true
             }
             cursor = end
         }
         return Extraction(
             remainingText = lines.filterIndexed { index, _ -> !consumed[index] }.joinToString("\n").trim(),
-            questions = questions
+            questions = questions,
+            sourceRanges = sourceRanges
         )
     }
 

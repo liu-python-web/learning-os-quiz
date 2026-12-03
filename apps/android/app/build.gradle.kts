@@ -18,9 +18,9 @@ val releasePropsFile = rootProject.file(
 val hasReleaseSigning = releasePropsFile.isFile
 val nativeApplicationId = "com.learningos.quiz"
 val nativeVersionName = when {
-    latexComparison != null -> "0.1.0-$latexComparison-test-builtin"
-    noRatex -> "0.1.0-lite"
-    else -> "0.1.0"
+    latexComparison != null -> "0.2.0-$latexComparison-test-builtin"
+    noRatex -> "0.2.0-lite"
+    else -> "0.2.0"
 }
 val nativeApplicationIdSuffix = when {
     latexComparison != null -> ".$latexComparison.test"
@@ -51,7 +51,7 @@ android {
             dimension = "variant"
             testInstrumentationRunner = "com.yiqiu.shirohaquiz.state.QuizRepositoryCloudRestoreSafetyInstrumentation"
             applicationId = nativeApplicationId
-            versionCode = 1
+            versionCode = 2
             buildConfigField("boolean", "MATH_RENDERING_ENABLED", (latexSource != "lite").toString())
             buildConfigField("boolean", "LATEX_COMPARISON_ENABLED", (latexComparison != null).toString())
             versionName = nativeVersionName

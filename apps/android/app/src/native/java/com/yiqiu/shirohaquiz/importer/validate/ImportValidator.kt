@@ -19,6 +19,18 @@ object ImportValidator {
                 warnings += ImportWarning(WarningLevel.ERROR, question.number, "题干为空")
             }
 
+            if (question.options.any { it.key.isBlank() || it.text.isBlank() } ||
+                question.options.map { it.key.trim().uppercase() }.distinct().size != question.options.size) {
+                warnings += ImportWarning(WarningLevel.ERROR, question.number, "选项有空值或重复键")
+            }
+            if (question.images.any { image ->
+                    !image.localPath.startsWith("data:image/", true) && !java.io.File(image.localPath).isFile
+                }) {
+                warnings += ImportWarning(WarningLevel.WARNING, question.number, "图片引用在本机不可读，请核对原图或使用完整备份 ZIP")
+            }
+            if ('\uFFFD' in question.analysis) {
+                warnings += ImportWarning(WarningLevel.ERROR, question.number, "解析含不可逆替换字符，请重新导出")
+            }
             when (question.type) {
                 QuestionType.SINGLE -> {
                     if (question.options.size < 2 && !isImageChoiceQuestion(question)) warnings += ImportWarning(WarningLevel.ERROR, question.number, "单选题缺少足够选项")
@@ -88,7 +100,7 @@ object ImportValidator {
         val keys = question.options.map { it.key }.toSet()
         val invalid = question.answer.filterNot { it in keys }
         if (invalid.isNotEmpty()) {
-            warnings += ImportWarning(WarningLevel.WARNING, question.number, "答案选项不在当前题目选项范围内")
+            warnings += ImportWarning(WarningLevel.ERROR, question.number, "答案选项不在当前题目选项范围内")
         }
     }
 

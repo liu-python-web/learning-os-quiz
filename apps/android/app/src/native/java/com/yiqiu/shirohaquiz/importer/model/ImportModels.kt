@@ -85,5 +85,23 @@ data class ImportDiagnostics(
     val blockCount: Int = 0,
     val answeredCount: Int = 0,
     val candidateCount: Int = 0,
-    val notes: List<String> = emptyList()
+    val notes: List<String> = emptyList(),
+    val audit: SourceAudit? = null
 )
+
+data class SourceRow(
+    val location: String,
+    val question: Question? = null,
+    val problem: String = "",
+    val skipped: Boolean = false,
+    val duplicateOf: String? = null,
+    val sourceNumber: String = question?.number.orEmpty(),
+    val scope: String = question?.category.orEmpty()
+)
+
+data class SourceAudit(val rows: List<SourceRow>, val exact: Boolean, val gaps: List<String>) {
+    val failed = rows.count { it.question == null && !it.skipped }
+    val skipped = rows.count { it.skipped }
+    val duplicates = rows.count { it.duplicateOf != null }
+    val recognized = rows.size - skipped
+}

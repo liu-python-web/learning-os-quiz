@@ -1,5 +1,6 @@
 package com.yiqiu.shirohaquiz.importer.parser
 
+import com.yiqiu.shirohaquiz.importer.model.SourceRow
 import com.yiqiu.shirohaquiz.importer.model.Option
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
@@ -27,6 +28,61 @@ object ExcelQuestionTableParser {
         val scoreColumn: Int? = null
     ) {
         fun copyWithHeaderOffset(offset: Int): HeaderMapping = copy(headerIndex = headerIndex + offset)
+    }
+
+    internal fun hasCsvHeader(line: String): Boolean =
+        ',' in line && buildHeaderMapping(line.split(',').map { it.trim().removeSurrounding("\"") }, 0) != null
+
+    internal fun hasTabHeader(source: String): Boolean = source.lineSequence().take(MaxHeaderScanRows)
+        .any { '\t' in it && buildHeaderMapping(it.split('\t'), 0) != null }
+
+    internal fun importRows(source: String, csv: Boolean): List<SourceRow> {
+        val records = if (csv) CsvRecords.read(source) else source.lines().mapIndexed { i, line ->
+            CsvRecords.Record(i + 1, line.split('\t').map(::cleanupCell))
+        }
+        var mapping: HeaderMapping? = null
+        var width = 0
+        var section = 0
+        val seen = mutableMapOf<List<String>, String>()
+        val result = mutableListOf<SourceRow>()
+        for (record in records) {
+            val location = "第 ${record.line} 行"
+            val cells = record.cells
+            val header = buildHeaderMapping(cells, record.line)
+            if (header != null && (mapping == null || isRepeatedHeaderRow(cells, mapping))) {
+                val duplicateKeys = cells.mapNotNull { optionColumnKey(normalizeHeader(it)) }.groupingBy { it }.eachCount()
+                require(duplicateKeys.values.none { it > 1 }) { "$location 表头含重复选项列" }
+                mapping = header
+                width = cells.size
+                section++
+                seen.clear()
+                continue
+            }
+            val current = mapping
+            if (current == null || isIgnorableRow(cells)) {
+                result += SourceRow(location, problem = if (current == null) "表头前说明" else "空行或汇总行", skipped = true)
+                continue
+            }
+            val number = current.numberColumn?.let { cells.cell(it) }.orEmpty()
+            val label = location + number.takeIf { it.isNotBlank() }?.let { "（题号 $it）" }.orEmpty()
+            var q = parseQuestionRow(cells, current, 0)?.copy(number = cleanupNumber(number))
+            val rawAnswer = current.answerColumn?.let { cells.cell(it).trim() }.orEmpty()
+            // Preserve an unrecognized token so validation cannot silently turn "A,Z" into "A".
+            if (q != null && (q.type == QuestionType.SINGLE || q.type == QuestionType.MULTIPLE) && rawAnswer.isNotEmpty() &&
+                !AnswerTokenParser.isObjectiveAnswerText(rawAnswer)) {
+                q = q.copy(answer = listOf(rawAnswer))
+            }
+            val invalid = when {
+                csv && cells.size != width -> "列数 ${cells.size} 与表头 $width 不符"
+                q == null -> "缺少题干"
+                else -> ""
+            }
+            val first = seen.putIfAbsent(cells, label)
+            result += SourceRow(label, q.takeIf { invalid.isEmpty() }, invalid, duplicateOf = first,
+                sourceNumber = number, scope = "$section/${q?.category.orEmpty()}")
+        }
+        require(mapping != null) { "未发现可识别的表头，请提供题干和答案、选项、解析或题型列。" }
+        return result
     }
 
     fun parse(text: String): List<Question> {
