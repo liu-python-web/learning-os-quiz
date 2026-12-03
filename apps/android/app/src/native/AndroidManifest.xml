@@ -5,11 +5,22 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
+        android:name="com.yiqiu.shirohaquiz.diagnostics.QuizApplication"
         android:icon="@mipmap/ic_launcher_default"
         android:roundIcon="@mipmap/ic_launcher_default_round"
         android:label="@string/app_name"
         android:usesCleartextTraffic="true"
         tools:replace="android:icon,android:roundIcon,android:usesCleartextTraffic">
+        <provider
+            android:name="com.yiqiu.shirohaquiz.diagnostics.DiagnosticFileProvider"
+            android:authorities="${applicationId}.diagnostics"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/diagnostic_file_paths" />
+        </provider>
+
         <activity
             android:name="com.yiqiu.shirohaquiz.MainActivity"
             android:exported="true"

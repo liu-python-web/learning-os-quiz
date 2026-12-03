@@ -9,6 +9,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import com.yiqiu.shirohaquiz.diagnostics.DiagnosticEvent
+import com.yiqiu.shirohaquiz.diagnostics.DiagnosticFileType
+import com.yiqiu.shirohaquiz.diagnostics.DiagnosticReport
 import com.yiqiu.shirohaquiz.importer.model.ClozeItem
 import com.yiqiu.shirohaquiz.importer.model.ClozeSupport
 import com.yiqiu.shirohaquiz.importer.model.InkStroke
@@ -449,33 +452,35 @@ object QuizRepository {
 
     fun init(context: Context) {
         if (initialized) return
-        recoverPendingCloudRestore(context)
+        runCatching { recoverPendingCloudRestore(context) }
+            .onFailure { DiagnosticReport.record(DiagnosticEvent.LOCAL_DATA_RECOVERY_FAILED, failure = it) }
+            .getOrThrow()
         initialized = true
         appContext = context.applicationContext
 
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val needsQuestionIdIntegrityMigration =
             prefs.getInt(KEY_QUESTION_ID_INTEGRITY_MIGRATION_VERSION, 0) < QUESTION_ID_INTEGRITY_MIGRATION_VERSION
-        val banksJson = prefs.getString(KEY_BANKS, null)
-        val restoredBanks = runCatching { parseBanksJson(banksJson) }.getOrDefault(emptyList())
+        val banksJson = runCatching { prefs.getString(KEY_BANKS, null) }.reportDataReadFailure().getOrThrow()
+        val restoredBanks = runCatching { parseBanksJson(banksJson) }.reportDataReadFailure().getOrDefault(emptyList())
         val restoredWrongBook = runCatching {
             parseWrongBookJson(prefs.getString(KEY_WRONG_BOOK, null))
-        }.getOrDefault(emptyList())
+        }.reportDataReadFailure().getOrDefault(emptyList())
         val restoredSlashedQuestions = runCatching {
             parseSlashedQuestionsJson(prefs.getString(KEY_SLASHED_QUESTIONS, null))
-        }.getOrDefault(emptyList())
+        }.reportDataReadFailure().getOrDefault(emptyList())
         val restoredFavoriteQuestions = runCatching {
             parseFavoriteQuestionsJson(prefs.getString(KEY_FAVORITE_QUESTIONS, null))
-        }.getOrDefault(emptyList())
+        }.reportDataReadFailure().getOrDefault(emptyList())
         val restoredStudyRecords = runCatching {
             parseStudyRecordsJson(prefs.getString(KEY_STUDY_RECORDS, null))
-        }.getOrDefault(emptyList())
+        }.reportDataReadFailure().getOrDefault(emptyList())
         val restoredSequentialProgress = runCatching {
             parseSequentialProgressJson(prefs.getString(KEY_PRACTICE_SEQUENTIAL_PROGRESS, null))
-        }.getOrDefault(emptyMap())
+        }.reportDataReadFailure().getOrDefault(emptyMap())
         val restoredReciteSequentialProgress = runCatching {
             parseSequentialProgressJson(prefs.getString(KEY_PRACTICE_RECITE_SEQUENTIAL_PROGRESS, null))
-        }.getOrDefault(emptyMap())
+        }.reportDataReadFailure().getOrDefault(emptyMap())
 
         banks.clear()
         wrongBook.clear()
@@ -2855,6 +2860,7 @@ object QuizRepository {
             return "已覆盖恢复 ${replacement.banks.size} 个题库、${replacement.wrong.size} 条错题、" +
                 "${replacement.favorites.size} 条收藏、${replacement.records.size} 条记录；本机设置与密钥保持不变。"
         } catch (failure: Exception) {
+            DiagnosticReport.record(DiagnosticEvent.LOCAL_DATA_RECOVERY_FAILED, failure = failure)
             restorePracticeMetadata()
             val rolledBack = !persistenceAttempted || runCatching {
                 writeContentPreferences(context, previousPreferences)
@@ -3695,12 +3701,15 @@ object QuizRepository {
 
     fun importBackupBytes(context: Context, fileName: String, bytes: ByteArray): String {
         appContext = context.applicationContext
-        if (bytes.isEmpty()) return "导入失败：文件内容为空。"
+        if (bytes.isEmpty()) {
+            DiagnosticReport.record(DiagnosticEvent.BACKUP_IMPORT_FAILED, DiagnosticFileType.fromName(fileName))
+            return "导入失败：文件内容为空。"
+        }
         val lowerName = fileName.lowercase()
         return if (lowerName.endsWith(".zip") || looksLikeZip(bytes)) {
             importBackupZip(context, bytes)
         } else {
-            importBackupJsonInternal(context, bytes.toString(Charsets.UTF_8), emptyMap())
+            importBackupJsonInternal(context, bytes.toString(Charsets.UTF_8), emptyMap(), DiagnosticFileType.JSON)
         }
     }
 
@@ -3919,13 +3928,19 @@ object QuizRepository {
                     zip.closeEntry()
                 }
             }
-        }.getOrElse { return "导入失败：ZIP 备份无法读取。" }
+        }.getOrElse { failure ->
+            DiagnosticReport.record(DiagnosticEvent.BACKUP_ZIP_INVALID, DiagnosticFileType.ZIP, failure)
+            return "导入失败：ZIP 备份无法读取。"
+        }
 
         val jsonBytes = entries["backup.json"]
             ?: entries.entries.firstOrNull { it.key.endsWith(".json", ignoreCase = true) }?.value
-            ?: return "导入失败：ZIP 备份中没有 backup.json。"
+        if (jsonBytes == null) {
+            DiagnosticReport.record(DiagnosticEvent.BACKUP_MANIFEST_MISSING, DiagnosticFileType.ZIP)
+            return "导入失败：ZIP 备份中没有 backup.json。"
+        }
         val assetEntries = entries.filterKeys { it.startsWith("assets/") }
-        return importBackupJsonInternal(context, jsonBytes.toString(Charsets.UTF_8), assetEntries)
+        return importBackupJsonInternal(context, jsonBytes.toString(Charsets.UTF_8), assetEntries, DiagnosticFileType.ZIP)
     }
 
     private fun parseBackupTimeMillis(value: Any?, fallback: Long? = null): Long? {
@@ -3954,7 +3969,8 @@ object QuizRepository {
     private fun importBackupJsonInternal(
         context: Context,
         rawText: String,
-        zipAssets: Map<String, ByteArray>
+        zipAssets: Map<String, ByteArray>,
+        fileType: DiagnosticFileType
     ): String {
         appContext = context.applicationContext
         val text = rawText.trim()
@@ -3975,11 +3991,20 @@ object QuizRepository {
             } else {
                 JSONObject(text)
             }
-        }.getOrElse { return "导入失败：不是有效的 JSON / ZIP 备份文件。" }
+        }.getOrElse { failure ->
+            DiagnosticReport.record(DiagnosticEvent.BACKUP_JSON_INVALID, fileType, failure)
+            return "导入失败：不是有效的 JSON / ZIP 备份文件。"
+        }
 
         val preview = runCatching { parseStandaloneJsonPreview(text) }
-            .getOrElse { return "导入失败：题库数据无法解析。" }
-            ?: return "导入失败：备份中没有可用题库。"
+            .getOrElse { failure ->
+                DiagnosticReport.record(DiagnosticEvent.BACKUP_JSON_INVALID, fileType, failure)
+                return "导入失败：题库数据无法解析。"
+            }
+        if (preview == null) {
+            DiagnosticReport.record(DiagnosticEvent.BACKUP_NO_BANKS, fileType)
+            return "导入失败：备份中没有可用题库。"
+        }
         val importedBankRepairs = preview.banks
             .map { bank -> normalizeImportedBankAssets(bank, zipAssets, assetDir) }
             .map(::sanitizeBankWithQuestionIdRepair)
@@ -5552,8 +5577,17 @@ object QuizRepository {
         return if (this % 1.0 == 0.0) this.toInt().toString() else this.toString().trimEnd('0').trimEnd('.')
     }
 
+    private fun <T> Result<T>.reportDataReadFailure(): Result<T> =
+        onFailure { DiagnosticReport.record(DiagnosticEvent.LOCAL_DATA_READ_FAILED, failure = it) }
+
     private fun persist() {
         val context = appContext ?: return
+        runCatching { persistPreferences(context) }
+            .onFailure { DiagnosticReport.record(DiagnosticEvent.LOCAL_DATA_WRITE_FAILED, failure = it) }
+            .getOrThrow()
+    }
+
+    private fun persistPreferences(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
             .putString(KEY_BANKS, banksToJson(banks))

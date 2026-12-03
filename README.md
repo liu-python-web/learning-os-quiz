@@ -1,3 +1,14 @@
+# Learning OS Quiz
+
+Learning OS Quiz 是基于 Shiroha Quiz 的独立 Android 原生应用。V0.1 提供测试 APK、分支构建、备份迁移和诊断分享。
+
+- [手机安装、构建与签名](docs/learning-os/android-delivery.md)
+- [工程档案、功能对照与路线图](docs/learning-os/v0.1.md)
+- [V0.1 测试报告](docs/learning-os/v0.1-verification.md)
+- [Learning OS Quiz 构建产物](https://github.com/liu-python-web/learning-os-quiz/actions)
+
+以下保留上游 Shiroha Quiz 的使用说明、来源、发布链接和贡献者署名。
+
 <div align="center">
 
 <img src="assets/promo4.jpg" width="800" alt="Shiroha Quiz">
@@ -5,7 +16,7 @@
 
 <br>
 
-# Shiroha Quiz
+## 上游 Shiroha Quiz
 
 Shiroha Quiz 是一个轻量、开源的刷题工具，支持自导入题库、练习、考试与多端使用。
 

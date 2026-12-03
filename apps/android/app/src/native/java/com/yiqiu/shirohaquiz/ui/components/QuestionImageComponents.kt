@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,7 +35,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.yiqiu.shirohaquiz.diagnostics.DiagnosticEvent
+import com.yiqiu.shirohaquiz.diagnostics.DiagnosticFileType
+import com.yiqiu.shirohaquiz.diagnostics.DiagnosticReport
 import com.yiqiu.shirohaquiz.importer.model.QuestionImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaColors
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaRadius
 import java.io.File
@@ -70,8 +76,20 @@ private fun QuestionImagePreview(
     showMeta: Boolean
 ) {
     var expanded by remember(image.localPath) { mutableStateOf(false) }
-    val bitmap = remember(image.localPath) {
-        BitmapFactory.decodeFile(image.localPath)?.asImageBitmap()
+    val decoded = remember(image.localPath) {
+        runCatching { BitmapFactory.decodeFile(image.localPath)?.asImageBitmap() }
+    }
+    val bitmap = decoded.getOrNull()
+    if (bitmap == null) {
+        LaunchedEffect(image.localPath) {
+            withContext(Dispatchers.IO) {
+                DiagnosticReport.record(
+                    DiagnosticEvent.IMAGE_LOAD_FAILED,
+                    DiagnosticFileType.fromName(image.localPath),
+                    decoded.exceptionOrNull()
+                )
+            }
+        }
     }
 
     Surface(

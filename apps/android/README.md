@@ -1,4 +1,4 @@
-# Shiroha Quiz — Android 工程
+# Learning OS Quiz — Android 工程
 
 ## 双入口架构
 
@@ -16,7 +16,8 @@ bash ./gradlew assembleWebDebug      # Web 壳子
 bash ./gradlew assembleNativeDebug   # 原生 Compose
 ```
 
-APK 输出：`app/build/outputs/shiroha-quiz/`
+原生 Debug APK 位于 `app/build/outputs/apk/native/debug/app-native-debug.apk`。包名为 `com.learningos.quiz.debug`。正式原生包使用 `com.learningos.quiz`。
+[构建与签名指南](../../docs/learning-os/android-delivery.md)记录云端环境激活、分支构建、手机安装与长期签名。
 
 ## 原生 Compose 进度
 

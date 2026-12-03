@@ -12,6 +12,21 @@ require(latexComparison == null || latexComparison in setOf("ratex", "katex")) {
 }
 require(latexComparison == null || !noRatex) { "Do not combine latexComparison and noRatex" }
 val latexSource = latexComparison ?: if (noRatex) "lite" else "katex"
+val releasePropsFile = rootProject.file(
+    providers.gradleProperty("releaseSigningProperties").getOrElse("keystore.properties")
+)
+val hasReleaseSigning = releasePropsFile.isFile
+val nativeApplicationId = "com.learningos.quiz"
+val nativeVersionName = when {
+    latexComparison != null -> "0.1.0-$latexComparison-test-builtin"
+    noRatex -> "0.1.0-lite"
+    else -> "0.1.0"
+}
+val nativeApplicationIdSuffix = when {
+    latexComparison != null -> ".$latexComparison.test"
+    noRatex -> ".lite"
+    else -> null
+}
 
 android {
     namespace = "com.yiqiu.shirohaquiz"
@@ -35,33 +50,28 @@ android {
         create("native") {
             dimension = "variant"
             testInstrumentationRunner = "com.yiqiu.shirohaquiz.state.QuizRepositoryCloudRestoreSafetyInstrumentation"
-            applicationId = "com.reqir.shirohaquiz"
-            versionCode = if (latexComparison != null) 219 else 218
+            applicationId = nativeApplicationId
+            versionCode = 1
             buildConfigField("boolean", "MATH_RENDERING_ENABLED", (latexSource != "lite").toString())
             buildConfigField("boolean", "LATEX_COMPARISON_ENABLED", (latexComparison != null).toString())
-            versionName = when {
-                latexComparison != null -> "0.9.17-$latexComparison-test-builtin"
-                noRatex -> "0.9.17-lite"
-                else -> "0.9.17"
-            }
-            if (latexComparison != null) {
-                applicationIdSuffix = ".$latexComparison.test"
-            }
+            versionName = nativeVersionName
+            applicationIdSuffix = nativeApplicationIdSuffix
         }
     }
 
     signingConfigs {
         create("release") {
             val props = Properties()
-            val propsFile = rootProject.file(
-                providers.gradleProperty("releaseSigningProperties").getOrElse("keystore.properties")
-            )
-            if (propsFile.exists()) {
-                props.load(propsFile.inputStream())
-                storeFile = propsFile.parentFile.resolve(props["storeFile"] as String)
-                storePassword = props["storePassword"] as String
-                keyAlias = props["keyAlias"] as String
-                keyPassword = props["keyPassword"] as String
+            if (hasReleaseSigning) {
+                releasePropsFile.inputStream().use(props::load)
+                fun requiredProperty(name: String): String =
+                    requireNotNull(props.getProperty(name)?.takeIf(String::isNotBlank)) {
+                        "Missing release signing property: $name"
+                    }
+                storeFile = releasePropsFile.parentFile.resolve(requiredProperty("storeFile"))
+                storePassword = requiredProperty("storePassword")
+                keyAlias = requiredProperty("keyAlias")
+                keyPassword = requiredProperty("keyPassword")
             }
         }
     }
@@ -125,6 +135,11 @@ android {
 }
 
 androidComponents {
+    onVariants(selector().withFlavor("variant" to "native").withBuildType("debug")) { variant ->
+        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug")
+        variant.outputs.forEach { it.versionName.set("$nativeVersionName-debug") }
+    }
+
     if (latexComparison != null) {
         beforeVariants(selector().withFlavor("variant" to "web")) {
             it.enable = false
@@ -140,10 +155,10 @@ val exportWebReleaseApk by tasks.registering(Copy::class) {
 }
 
 val exportNativeReleaseApk by tasks.registering(Copy::class) {
-    val nativeVersionName = android.productFlavors.getByName("native").versionName
+    dependsOn("assembleNativeRelease")
     from(layout.buildDirectory.file("outputs/apk/native/release/app-native-release.apk"))
-    into(layout.buildDirectory.dir("outputs/shiroha-quiz"))
-    rename { "Shiroha-Quiz-v$nativeVersionName-native-release.apk" }
+    into(layout.buildDirectory.dir("outputs/learning-os-quiz"))
+    rename { "Learning-OS-Quiz-v$nativeVersionName-native-release.apk" }
 }
 
 afterEvaluate {
@@ -151,9 +166,13 @@ afterEvaluate {
         tasks.named("assembleWebRelease") {
             finalizedBy(exportWebReleaseApk)
         }
-    }
-    tasks.named("assembleNativeRelease") {
-        finalizedBy(exportNativeReleaseApk)
+        tasks.named("preNativeReleaseBuild") {
+            doFirst {
+                check(hasReleaseSigning) {
+                    "Native Release requires signing properties. See docs/learning-os/android-delivery.md."
+                }
+            }
+        }
     }
 }
 

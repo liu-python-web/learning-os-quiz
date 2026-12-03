@@ -98,7 +98,7 @@ fun HomeScreen(
                 .padding(horizontal = ShirohaSpacing.Xl, vertical = ShirohaSpacing.Sm)
         ) {
             ShirohaHeader(
-                kicker = "Shiroha Quiz",
+                kicker = "Learning OS Quiz",
                 title = "首页",
                 subtitle = ""
             )

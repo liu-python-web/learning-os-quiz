@@ -28,7 +28,7 @@ data class WebDavSettings(
     }
 
     companion object {
-        const val DEFAULT_REMOTE_DIRECTORY = "/ShirohaQuiz/Backups/"
+        const val DEFAULT_REMOTE_DIRECTORY = "/LearningOSQuiz/Backups/"
     }
 }
 

@@ -63,6 +63,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yiqiu.shirohaquiz.R
 import com.yiqiu.shirohaquiz.ai.ShirohaAiClient
+import com.yiqiu.shirohaquiz.diagnostics.DiagnosticEvent
+import com.yiqiu.shirohaquiz.diagnostics.DiagnosticFileType
+import com.yiqiu.shirohaquiz.diagnostics.DiagnosticReport
 import com.yiqiu.shirohaquiz.state.QuizBank
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.components.ActionPillButton
@@ -201,8 +204,8 @@ fun MeScreen(
             Spacer(Modifier.height(10.dp))
             FeaturePlanStrip(
                 icon = Icons.Rounded.Description,
-                title = "关于 Shiroha Quiz",
-                desc = "版本、项目与开源信息。",
+                title = "关于 Learning OS Quiz",
+                desc = "版本、开源信息与诊断报告。",
                 onClick = onOpenAbout
             )
         }
@@ -238,13 +241,15 @@ fun DataManagementScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val fileName = queryDisplayName(context, uri)
+        val fileType = DiagnosticFileType.fromName(fileName)
         val fileSizeCheck = checkBackupFileSize(context, uri, fileName)
         if (fileSizeCheck.blockMessage != null) {
+            DiagnosticReport.record(DiagnosticEvent.IMPORT_SIZE_LIMIT, fileType)
             statusText = fileSizeCheck.blockMessage
             return@rememberLauncherForActivityResult
         }
         statusText = fileSizeCheck.warnMessage ?: "正在读取备份：$fileName"
-        val bytes = readBytesFromUri(context, uri)
+        val bytes = readBytesFromUri(context, uri, fileType)
         statusText = if (bytes == null || bytes.isEmpty()) {
             "导入失败：没有读取到有效内容。"
         } else {
@@ -1659,10 +1664,15 @@ private fun BackToSettingsButton(
     )
 }
 
-private fun readBytesFromUri(context: Context, uri: Uri): ByteArray? {
-    return runCatching {
+private fun readBytesFromUri(context: Context, uri: Uri, fileType: DiagnosticFileType): ByteArray? {
+    val result = runCatching {
         context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-    }.getOrNull()
+    }
+    return result.getOrNull().also { bytes ->
+        if (bytes == null || bytes.isEmpty()) {
+            DiagnosticReport.record(DiagnosticEvent.IMPORT_SOURCE_UNREADABLE, fileType, result.exceptionOrNull())
+        }
+    }
 }
 
 private data class BackupFileSizeCheck(

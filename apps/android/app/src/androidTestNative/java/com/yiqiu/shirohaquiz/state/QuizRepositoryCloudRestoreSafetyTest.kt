@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.os.Bundle
+import com.yiqiu.shirohaquiz.importer.model.Option
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionImage
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
@@ -114,6 +115,44 @@ class QuizRepositoryCloudRestoreSafetyTest(private val context: Context) {
         assertEquals(1, QuizRepository.wrongBook.size)
         assertEquals(1, QuizRepository.studyRecords.size)
         assertEquals("local-secret", QuizRepository.aiApiKey)
+    }
+
+    fun testFullZipImportCopiesLearningDataToANewSandbox() {
+        val image = File(isolated.filesDir, "fixture.png").apply { writeBytes(byteArrayOf(9, 8, 7)) }
+        val question = Question(
+            id = "migration-question",
+            type = QuestionType.SINGLE,
+            question = "Migration fixture",
+            options = listOf(Option("A", "Correct"), Option("B", "Wrong")),
+            answer = listOf("A"),
+            images = listOf(QuestionImage("fixture-image", image.absolutePath, "fixture.png", 1))
+        )
+        QuizRepository.importBank(isolated, "Source bank", listOf(question))
+        assertTrue(QuizRepository.startExam(questionCount = 1, durationMinutes = 1))
+        QuizRepository.submitExam()
+        val backup = QuizRepository.exportFullBackupZip()
+
+        val destination = RestoreContext(context)
+        try {
+            QuizRepository.resetForTesting()
+            QuizRepository.init(destination)
+            assertTrue(QuizRepository.banks.isEmpty())
+            QuizRepository.importBackupBytes(destination, "shiroha_full_backup.zip", backup)
+            QuizRepository.resetForTesting()
+            QuizRepository.init(destination)
+
+            val bank = QuizRepository.banks.single()
+            val restoredImage = File(bank.questions.single().images.single().localPath)
+            assertTrue(restoredImage.toPath().startsWith(destination.filesDir.toPath()))
+            assertTrue(image.readBytes().contentEquals(restoredImage.readBytes()))
+            assertEquals(bank.id, QuizRepository.wrongBook.single().bankId)
+            assertEquals(bank.id, QuizRepository.studyRecords.single().bankId)
+            assertEquals("Migration fixture", bank.questions.single().question)
+        } finally {
+            QuizRepository.resetForTesting()
+            destination.root.deleteRecursively()
+            destination.preferences.edit().clear().commit()
+        }
     }
 
     fun testCommitFailureRollsBackObjectsAssetsAndPreferences() {

@@ -14,6 +14,9 @@ apps/android/.gradle-project-cache/
 apps/android/local.properties
 apps/android/keystore/
 apps/android/keystore.properties
+*.jks
+*.keystore
+*.p12
 apps/android/app/build/
 apps/android/build/
 
@@ -103,7 +106,6 @@ CLAUDE.md
 apps/web/CLAUDE.md
 apps/android/CLAUDE.md
 test/native-parser-regression/CLAUDE.md
-AGENTS.md
 docs/development/
 .env*
 !.env.example

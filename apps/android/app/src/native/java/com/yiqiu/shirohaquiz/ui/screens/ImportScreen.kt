@@ -101,6 +101,9 @@ import com.yiqiu.shirohaquiz.ai.AiRefactorResult
 import com.yiqiu.shirohaquiz.ai.AiAnalysisSuggestion
 import com.yiqiu.shirohaquiz.ai.AiReviewSuggestion
 import com.yiqiu.shirohaquiz.ai.ShirohaAiClient
+import com.yiqiu.shirohaquiz.diagnostics.DiagnosticEvent
+import com.yiqiu.shirohaquiz.diagnostics.DiagnosticFileType
+import com.yiqiu.shirohaquiz.diagnostics.DiagnosticReport
 import com.yiqiu.shirohaquiz.document.DocumentImportDraft
 import com.yiqiu.shirohaquiz.importer.model.ImportDiagnostics
 import com.yiqiu.shirohaquiz.importer.model.ImportResult
@@ -599,8 +602,10 @@ internal fun ImportScreen(
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || isImportBusy) return@rememberLauncherForActivityResult
         selectedFileName = queryFileName(context, uri)
+        val fileType = DiagnosticFileType.fromName(selectedFileName)
         val fileSizeCheck = checkImportFileSize(context, uri, selectedFileName)
         if (fileSizeCheck.blockMessage != null) {
+            DiagnosticReport.record(DiagnosticEvent.IMPORT_SIZE_LIMIT, fileType)
             statusText = fileSizeCheck.blockMessage
             isStatusWarn = true
             return@rememberLauncherForActivityResult
@@ -617,7 +622,8 @@ internal fun ImportScreen(
                 }
             }
             isImportBusy = false
-            when (val decodeResult = result.getOrElse {
+            when (val decodeResult = result.getOrElse { failure ->
+                DiagnosticReport.record(DiagnosticEvent.IMPORT_SOURCE_UNREADABLE, fileType, failure)
                 QuestionImportAssetExtractor.DecodeResult.Failure("文件无法读取，可能已损坏或没有访问权限。")
             }) {
                 is QuestionImportAssetExtractor.DecodeResult.Success -> {
@@ -642,6 +648,7 @@ internal fun ImportScreen(
                     }
                 }
                 is QuestionImportAssetExtractor.DecodeResult.Failure -> {
+                    if (result.isSuccess) DiagnosticReport.record(DiagnosticEvent.IMPORT_SOURCE_REJECTED, fileType)
                     statusText = decodeResult.userMessage
                     isStatusWarn = true
                 }
@@ -652,8 +659,10 @@ internal fun ImportScreen(
     val answerFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || isImportBusy) return@rememberLauncherForActivityResult
         selectedAnswerFileName = queryFileName(context, uri)
+        val fileType = DiagnosticFileType.fromName(selectedAnswerFileName)
         val fileSizeCheck = checkImportFileSize(context, uri, selectedAnswerFileName)
         if (fileSizeCheck.blockMessage != null) {
+            DiagnosticReport.record(DiagnosticEvent.IMPORT_SIZE_LIMIT, fileType)
             statusText = fileSizeCheck.blockMessage
             isStatusWarn = true
             return@rememberLauncherForActivityResult
@@ -669,7 +678,8 @@ internal fun ImportScreen(
                 }
             }
             isImportBusy = false
-            when (val decodeResult = result.getOrElse {
+            when (val decodeResult = result.getOrElse { failure ->
+                DiagnosticReport.record(DiagnosticEvent.IMPORT_SOURCE_UNREADABLE, fileType, failure)
                 TextImportDecoder.DecodeResult.Failure("答案文件无法读取，可能已损坏或没有访问权限。")
             }) {
                 is TextImportDecoder.DecodeResult.Success -> {
@@ -686,6 +696,7 @@ internal fun ImportScreen(
                     }
                 }
                 is TextImportDecoder.DecodeResult.Failure -> {
+                    if (result.isSuccess) DiagnosticReport.record(DiagnosticEvent.IMPORT_SOURCE_REJECTED, fileType)
                     statusText = decodeResult.userMessage
                     isStatusWarn = true
                 }
@@ -709,6 +720,7 @@ internal fun ImportScreen(
         val answerSnapshot = answerText
         val imagesSnapshot = importedImages
         val dualSnapshot = useDualImport
+        val fileType = DiagnosticFileType.fromName(selectedFileName)
         isImportBusy = true
         busyText = if (dualSnapshot) "正在合并题目和答案……" else "正在解析题库文本……"
         statusText = busyText
@@ -750,6 +762,9 @@ internal fun ImportScreen(
             }
             isImportBusy = false
             result.onSuccess { (finalResult, jsonPreview) ->
+                if (finalResult.questions.isEmpty()) {
+                    DiagnosticReport.record(DiagnosticEvent.IMPORT_NO_QUESTIONS, fileType)
+                }
                 val jsonBank = jsonPreview?.banks?.singleOrNull()
                 if (jsonBank != null) {
                     newBankName = jsonBank.name.ifBlank { defaultImportBankName(selectedFileName) }
@@ -761,6 +776,7 @@ internal fun ImportScreen(
                     isStatusWarn = false
                 }
             }.onFailure { error ->
+                DiagnosticReport.record(DiagnosticEvent.IMPORT_PARSE_FAILED, fileType, error)
                 statusText = "解析失败：${error.message ?: "请检查题库文件格式"}"
                 isStatusWarn = true
             }

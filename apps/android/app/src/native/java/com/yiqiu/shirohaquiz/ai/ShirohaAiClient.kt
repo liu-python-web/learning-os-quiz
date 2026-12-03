@@ -1,5 +1,7 @@
 package com.yiqiu.shirohaquiz.ai
 
+import com.yiqiu.shirohaquiz.diagnostics.DiagnosticEvent
+import com.yiqiu.shirohaquiz.diagnostics.DiagnosticReport
 import com.yiqiu.shirohaquiz.importer.model.MultiBlankSupport
 import com.yiqiu.shirohaquiz.importer.model.Option
 import com.yiqiu.shirohaquiz.importer.model.Question
@@ -329,7 +331,9 @@ object ShirohaAiClient {
         timeoutSeconds: Int,
         maxTokens: Int? = null
     ): String {
-        val endpoint = AiEndpointPolicy.endpoint(apiBaseUrl)
+        val endpoint = runCatching { AiEndpointPolicy.endpoint(apiBaseUrl) }
+            .onFailure { DiagnosticReport.record(DiagnosticEvent.AI_REQUEST_FAILED, failure = it) }
+            .getOrThrow()
         val timeoutMillis = timeoutSeconds.coerceIn(15, 180) * 1000
         val client = AiEndpointPolicy.client(endpoint, timeoutMillis.toLong())
 
@@ -353,28 +357,35 @@ object ShirohaAiClient {
             }
 
             if (code !in 200..299) {
+                DiagnosticReport.record(DiagnosticEvent.AI_HTTP_ERROR, httpStatus = code)
                 throw IllegalStateException(formatHttpError(code, responseText))
             }
 
             val response = JSONObject(responseText)
             val choices = response.optJSONArray("choices") ?: JSONArray()
             val first = choices.optJSONObject(0)
-                ?: throw IllegalStateException("AI 接口没有返回 choices，请检查模型名称或接口兼容性。")
+            if (first == null) {
+                DiagnosticReport.record(DiagnosticEvent.AI_EMPTY_RESPONSE)
+                throw IllegalStateException("AI 接口没有返回 choices，请检查模型名称或接口兼容性。")
+            }
             val message = first.optJSONObject("message")
             val content = message?.optString("content").orEmpty()
             if (content.isBlank()) {
+                DiagnosticReport.record(DiagnosticEvent.AI_EMPTY_RESPONSE)
                 throw IllegalStateException("AI 接口返回内容为空，请检查模型是否支持 chat/completions。")
             }
             content
-        } catch (error: IllegalStateException) {
-            throw error
         } catch (error: SocketTimeoutException) {
+            DiagnosticReport.record(DiagnosticEvent.AI_TIMEOUT, failure = error)
             throw IllegalStateException("AI 请求超时，请检查网络或适当调大超时秒数。", error)
         } catch (error: UnknownHostException) {
+            DiagnosticReport.record(DiagnosticEvent.AI_HOST_ERROR, failure = error)
             throw IllegalStateException("无法连接 AI 接口域名：${error.message.orEmpty()}。请检查地址或网络；HTTP 仅支持回环或内网。", error)
         } catch (error: IOException) {
+            DiagnosticReport.record(DiagnosticEvent.AI_NETWORK_ERROR, failure = error)
             throw IllegalStateException("AI 网络请求失败：${error.message ?: "请检查接口地址和网络"}", error)
         } catch (error: JSONException) {
+            DiagnosticReport.record(DiagnosticEvent.AI_RESPONSE_INVALID, failure = error)
             throw IllegalStateException("AI 接口返回格式无法解析，请确认接口是否兼容 OpenAI chat/completions。", error)
         }
     }
@@ -788,6 +799,7 @@ object ShirohaAiClient {
         val start = clean.indexOf('{')
         val end = clean.lastIndexOf('}')
         if (start < 0 || end <= start) {
+            DiagnosticReport.record(DiagnosticEvent.AI_RESPONSE_INVALID)
             throw IllegalStateException("AI 返回内容不是有效 JSON。")
         }
         return clean.substring(start, end + 1)
