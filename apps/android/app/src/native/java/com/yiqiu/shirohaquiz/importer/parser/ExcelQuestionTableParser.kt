@@ -25,9 +25,20 @@ object ExcelQuestionTableParser {
         val answerColumn: Int? = null,
         val analysisColumn: Int? = null,
         val categoryColumn: Int? = null,
-        val scoreColumn: Int? = null
+        val scoreColumn: Int? = null,
+        val conflicts: List<List<Int>>,
+        val allNamedColumnsRecognized: Boolean
     ) {
         fun copyWithHeaderOffset(offset: Int): HeaderMapping = copy(headerIndex = headerIndex + offset)
+
+        fun requireUnambiguous(header: List<String>, line: Int) {
+            require(conflicts.isEmpty()) {
+                val details = conflicts.joinToString("；") { group ->
+                    group.joinToString("、") { index -> "第 ${index + 1} 列「${header[index]}」" }
+                }
+                "第 ${line} 行表头有冲突，同一字段只能出现一次：$details"
+            }
+        }
     }
 
     internal fun hasCsvHeader(line: String): Boolean =
@@ -49,9 +60,9 @@ object ExcelQuestionTableParser {
             val location = "第 ${record.line} 行"
             val cells = record.cells
             val header = buildHeaderMapping(cells, record.line)
-            if (header != null && (mapping == null || isRepeatedHeaderRow(cells, mapping))) {
-                val duplicateKeys = cells.mapNotNull { optionColumnKey(normalizeHeader(it)) }.groupingBy { it }.eachCount()
-                require(duplicateKeys.values.none { it > 1 }) { "$location 表头含重复选项列" }
+            if (header != null && (mapping == null || isRepeatedHeaderRow(cells, mapping) ||
+                        (header.conflicts.isNotEmpty() && header.allNamedColumnsRecognized))) {
+                header.requireUnambiguous(cells, record.line)
                 mapping = header
                 width = cells.size
                 section++
@@ -86,9 +97,8 @@ object ExcelQuestionTableParser {
     }
 
     fun parse(text: String): List<Question> {
-        val rows = parseDelimitedRows(text)
-            .map { row -> row.map { cleanupCell(it) } }
-            .filter { row -> row.any { it.isNotBlank() } }
+        val records = parseDelimitedRows(text)
+        val rows = records.map { it.cells }
         if (rows.size < 2) return emptyList()
 
         val questions = mutableListOf<Question>()
@@ -97,6 +107,7 @@ object ExcelQuestionTableParser {
 
         while (searchStart < rows.size) {
             val mapping = findHeaderMapping(rows.drop(searchStart))?.copyWithHeaderOffset(searchStart) ?: break
+            mapping.requireUnambiguous(rows[mapping.headerIndex], records[mapping.headerIndex].line)
             var rowIndex = mapping.headerIndex + 1
             while (rowIndex < rows.size) {
                 val nextMapping = buildHeaderMapping(rows[rowIndex], rowIndex)
@@ -179,64 +190,60 @@ object ExcelQuestionTableParser {
     }
 
     private fun buildHeaderMapping(header: List<String>, headerIndex: Int): HeaderMapping? {
-        var numberColumn: Int? = null
-        var typeColumn: Int? = null
-        var stemColumn: Int? = null
-        var combinedOptionsColumn: Int? = null
-        var answerColumn: Int? = null
-        var analysisColumn: Int? = null
-        var categoryColumn: Int? = null
-        var scoreColumn: Int? = null
-        val optionColumns = linkedMapOf<String, Int>()
+        val names = header.map(::normalizeHeader)
+        if (names.none { it in stemHeaders }) return null
 
-        header.forEachIndexed { index, raw ->
-            val normalized = normalizeHeader(raw)
-            if (normalized.isBlank()) return@forEachIndexed
-
-            val optionKey = optionColumnKey(normalized)
-            when {
-                optionKey != null -> optionColumns[optionKey] = index
-                numberColumn == null && normalized in numberHeaders -> numberColumn = index
-                typeColumn == null && normalized in typeHeaders -> typeColumn = index
-                stemColumn == null && normalized in stemHeaders -> stemColumn = index
-                combinedOptionsColumn == null && normalized in combinedOptionHeaders -> combinedOptionsColumn = index
-                answerColumn == null && normalized in answerHeaders -> answerColumn = index
-                analysisColumn == null && normalized in analysisHeaders -> analysisColumn = index
-                categoryColumn == null && normalized in categoryHeaders -> categoryColumn = index
-                scoreColumn == null && normalized in scoreHeaders -> scoreColumn = index
-            }
+        val conflicts = mutableListOf<List<Int>>()
+        var matched = 0
+        fun firstColumn(indices: List<Int>): Int {
+            matched += indices.size
+            if (indices.size > 1) conflicts += indices
+            return indices.first()
+        }
+        fun column(aliases: Set<String>): Int? {
+            val indices = names.indices.filter { names[it] in aliases }
+            return if (indices.isEmpty()) null else firstColumn(indices)
         }
 
-        val stem = stemColumn ?: return null
-        val hasAnswer = answerColumn != null
-        val hasOptions = optionColumns.isNotEmpty() || combinedOptionsColumn != null
-        val hasTypeOrAnalysis = typeColumn != null || analysisColumn != null
-        if (!hasAnswer && !hasOptions && !hasTypeOrAnalysis) return null
-
+        val stem = column(stemHeaders) ?: return null
+        val answer = column(answerHeaders)
+        val combined = column(combinedOptionHeaders)
+        val type = column(typeHeaders)
+        val analysis = column(analysisHeaders)
+        val optionIndices = mutableMapOf<String, MutableList<Int>>()
+        names.forEachIndexed { index, name ->
+            optionColumnKey(name)?.let { key -> optionIndices.getOrPut(key) { mutableListOf() }.add(index) }
+        }
+        if (answer == null && combined == null && type == null && analysis == null &&
+            optionIndices.isEmpty() && conflicts.isEmpty()) return null
+        val options = optionIndices.mapValues { (_, indices) -> firstColumn(indices) }
         return HeaderMapping(
             headerIndex = headerIndex,
-            numberColumn = numberColumn,
-            typeColumn = typeColumn,
+            numberColumn = column(numberHeaders),
+            typeColumn = type,
             stemColumn = stem,
-            optionColumns = optionColumns,
-            combinedOptionsColumn = combinedOptionsColumn,
-            answerColumn = answerColumn,
-            analysisColumn = analysisColumn,
-            categoryColumn = categoryColumn,
-            scoreColumn = scoreColumn
+            optionColumns = options,
+            combinedOptionsColumn = combined,
+            answerColumn = answer,
+            analysisColumn = analysis,
+            categoryColumn = column(categoryHeaders),
+            scoreColumn = column(scoreHeaders),
+            conflicts = conflicts,
+            allNamedColumnsRecognized = matched == names.count { it.isNotBlank() }
         )
     }
 
-    private fun parseDelimitedRows(text: String): List<List<String>> {
+    private fun parseDelimitedRows(text: String): List<CsvRecords.Record> {
         return text.lineSequence()
-            .map { line -> line.trimEnd() }
-            .filter { it.isNotBlank() }
-            .map { line ->
-                when {
+            .mapIndexedNotNull { index, raw ->
+                val line = raw.trimEnd()
+                if (line.isBlank()) return@mapIndexedNotNull null
+                val cells = when {
                     '\t' in line -> splitTabLine(line)
                     looksLikeCsvLine(line) -> parseCsvLine(line)
                     else -> line.split(Regex("\\s{2,}"))
-                }
+                }.map(::cleanupCell)
+                if (cells.all { it.isBlank() }) null else CsvRecords.Record(index + 1, cells)
             }
             .toList()
     }

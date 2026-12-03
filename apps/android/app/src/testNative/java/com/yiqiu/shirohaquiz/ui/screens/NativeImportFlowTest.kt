@@ -105,6 +105,55 @@ class NativeImportFlowTest {
         assertEquals(6, QuizRepository.banks.last().questions.size)
     }
 
+    private fun assertHeaderRejected(csv: String, line: Int, vararg columns: Pair<Int, String>) {
+        val before = prefs.all.toMap()
+        val error = assertThrows(IllegalArgumentException::class.java) { preview(csv, "csv") }
+        val message = error.message.orEmpty()
+        assertTrue(message, message.contains("第 ${line} 行"))
+        for ((column, label) in columns) {
+            assertTrue(message, message.contains("第 ${column} 列「$label」"))
+        }
+        assertEquals(before, prefs.all)
+    }
+
+    @Test fun csvHeaderRejectsRepeatedAnswers() {
+        assertHeaderRejected("题干,答案,答案\n选一项,甲,乙", 1, 2 to "答案", 3 to "答案")
+    }
+
+    @Test fun csvHeaderRejectsAnswerAliasesAfterMultilineRecord() {
+        val csv = "题干,A,B,答案,备注\r\n\"第一行\r\n第二行\",甲,乙,A,\r\n问题,A,B,答案,Answer\r\n选择,甲,乙,A,B"
+        assertHeaderRejected(csv, 4, 4 to "答案", 5 to "Answer")
+    }
+
+    @Test fun csvHeaderReportsStemAndAnswerConflictsTogether() {
+        assertHeaderRejected("文件说明\n题干,Stem,答案,正确答案,题干\n甲题,乙题,A,B,丙题",
+            2, 1 to "题干", 2 to "Stem", 5 to "题干", 3 to "答案", 4 to "正确答案")
+    }
+
+    @Test fun csvHeaderRejectsOtherRepeatedRolesAndOptionAliases() {
+        for ((first, second) in listOf("编号" to "number", "类型" to "type", "分值" to "score",
+                "章节" to "category", "解析" to "analysis", "选项" to "choices", "选项A" to "optionA")) {
+            assertHeaderRejected("题干,答案,$first,$second\n甲题,甲,一,二", 1, 3 to first, 4 to second)
+        }
+    }
+
+    @Test fun csvHeaderRejectsReorderedConflictingSection() {
+        assertHeaderRejected("题干,答案,解析\n第一题,甲,说明文字\n答案,Answer,题干\n甲,乙,第二题",
+            3, 1 to "答案", 2 to "Answer")
+    }
+
+    @Test fun csvHeaderAcceptsDistinctOptionsAndEquivalentSectionHeaders() {
+        val result = preview("题干,选项A,optionB,C,answer,备注,备注\n选择甲乙,甲,乙,丙,AB,,\n" +
+            "Stem,A,B,optionC,答案,备注,备注\n再选一次,一,二,三,C,,", "csv")
+        save(result)
+        // Header vocabulary in otherwise ordinary data cells is valid question content.
+        assertEquals("术语辨析", preview("题干,A,B,C,答案\n术语辨析,题干,答案,答案,A", "csv").questions.single().question)
+        val questions = QuizRepository.banks.last().questions
+        assertEquals(listOf("选择甲乙", "再选一次"), questions.map { it.question })
+        assertEquals(listOf("A", "B", "C"), questions.first().options.map { it.key })
+        assertEquals(listOf(listOf("A", "B"), listOf("C")), questions.map { it.answer })
+    }
+
     @Test fun invalidRecordAndMalformedCsvNeverSavePartialBank() {
         val old = prefs.all.toMap()
         val result = preview("""[{"type":"short","question":"合法"},null,{"question":""}]""")
