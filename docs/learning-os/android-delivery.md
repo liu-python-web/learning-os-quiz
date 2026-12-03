@@ -17,7 +17,7 @@ bash apps/android/scripts/package-native-debug.sh
 ## 在 GitHub Actions 构建任意分支
 
 1. 在手机浏览器登录 GitHub，打开仓库的 [Actions](https://github.com/liu-python-web/learning-os-quiz/actions)。需要时切换到浏览器的桌面版视图。新仓库若禁用了 Actions，所有者先启用它。
-2. 打开 **Learning OS Quiz Android APK → Run workflow**，在分支下拉中选择要构建的分支。如果页面还未显示手动按钮，可由具备 Actions 写权限的账户直接执行 `gh workflow run android-apk.yml --repo liu-python-web/learning-os-quiz --ref 分支名`。
+2. 打开 **Learning OS Quiz Android APK → Run workflow**，在下拉框选择已经包含该工作流的目标分支。如果页面还未显示手动按钮，可由具备 Actions 写权限的账户直接执行 `gh workflow run android-apk.yml --repo liu-python-web/learning-os-quiz --ref 分支名`。
 3. 首次评审时，含工作流及 Android 文件变更的 `codex/learning-os-quiz-v*` 分支 push 会启动构建。运行页的 **Artifacts → learning-os-quiz-native-debug** 可下载 ZIP。失败时打开步骤或下载 **learning-os-quiz-android-logs**。产物保留 30 天。
 4. 解压 ZIP。确认 APK、`SHA256SUMS.txt`、`APK-SIGNATURE.txt` 一起来自同一个 run。可在电脑终端或手机 Termux 进入解压目录执行 `sha256sum -c SHA256SUMS.txt`。核对 run 的分支和提交。
 
