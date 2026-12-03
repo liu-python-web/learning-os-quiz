@@ -56,6 +56,7 @@ android {
             buildConfigField("boolean", "LATEX_COMPARISON_ENABLED", (latexComparison != null).toString())
             versionName = nativeVersionName
             applicationIdSuffix = nativeApplicationIdSuffix
+            proguardFile("proguard-diagnostics.pro")
         }
     }
 

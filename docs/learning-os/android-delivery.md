@@ -17,7 +17,7 @@ bash apps/android/scripts/package-native-debug.sh
 ## 在 GitHub Actions 构建任意分支
 
 1. 在手机浏览器登录 GitHub，打开仓库的 [Actions](https://github.com/liu-python-web/learning-os-quiz/actions)。需要时切换到浏览器的桌面版视图。新仓库若禁用了 Actions，所有者先启用它。
-2. 打开 **Learning OS Quiz Android APK → Run workflow**，在分支下拉中选择要构建的分支。工作流合入默认分支后 GitHub 才显示此手动入口，所选分支也需有这个工作流。具备 Actions 写权限的账户也可执行 `gh workflow run android-apk.yml --repo liu-python-web/learning-os-quiz --ref 分支名`。
+2. 打开 **Learning OS Quiz Android APK → Run workflow**，在分支下拉中选择要构建的分支。如果页面还未显示手动按钮，可由具备 Actions 写权限的账户直接执行 `gh workflow run android-apk.yml --repo liu-python-web/learning-os-quiz --ref 分支名`。
 3. 首次评审时，含工作流及 Android 文件变更的 `codex/learning-os-quiz-v*` 分支 push 会启动构建。运行页的 **Artifacts → learning-os-quiz-native-debug** 可下载 ZIP。失败时打开步骤或下载 **learning-os-quiz-android-logs**。产物保留 30 天。
 4. 解压 ZIP。确认 APK、`SHA256SUMS.txt`、`APK-SIGNATURE.txt` 一起来自同一个 run。可在电脑终端或手机 Termux 进入解压目录执行 `sha256sum -c SHA256SUMS.txt`。核对 run 的分支和提交。
 
@@ -62,4 +62,4 @@ APK=app/build/outputs/learning-os-quiz/Learning-OS-Quiz-v0.1.0-native-release.ap
 sha256sum "$APK"
 ```
 
-保存正式证书的 SHA-256 指纹，与 APK 文件的 SHA-256 分开记录。每版提高 `versionCode`，确认包名为 `com.learningos.quiz`、证书指纹和上一正式版一致、v2 签名有效。在有备份的测试手机上覆盖安装并核对学习数据，再由所有者决定发布。当前 Actions 构建仅用临时 Debug 签名，正式签名在所有者电脑上执行，无需 GitHub Secrets。
+保存正式证书的 SHA-256 指纹，与 APK 文件的 SHA-256 分开记录。另存 `app/build/outputs/mapping/nativeRelease/mapping.txt`，用来还原正式版诊断报告中的混淆栈。每版提高 `versionCode`，确认包名为 `com.learningos.quiz`、证书指纹和上一正式版一致、v2 签名有效。在有备份的测试手机上覆盖安装并核对学习数据，再由所有者决定发布。当前 Actions 构建仅用临时 Debug 签名，正式签名在所有者电脑上执行，无需 GitHub Secrets。
