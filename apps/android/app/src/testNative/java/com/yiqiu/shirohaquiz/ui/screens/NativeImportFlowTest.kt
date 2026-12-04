@@ -28,8 +28,11 @@ class NativeImportFlowTest {
         QuizRepository.init(context)
     }
 
-    private fun decode(bytes: ByteArray, file: String) =
-        (QuestionImportAssetExtractor.decodeDetailed(context, bytes, file) as QuestionImportAssetExtractor.DecodeResult.Success).content
+    private fun decode(bytes: ByteArray, file: String): QuestionImportAssetExtractor.ImportedContent {
+        val picked = java.io.File(context.cacheDir, file).apply { writeBytes(bytes) }
+        return (readImportedContent(context, android.net.Uri.fromFile(picked), file)
+            as QuestionImportAssetExtractor.DecodeResult.Success).content
+    }
 
     private fun preview(source: String, ext: String = "json"): ImportResult {
         val file = "sample.$ext"
@@ -154,6 +157,38 @@ class NativeImportFlowTest {
         assertEquals(listOf(listOf("A", "B"), listOf("C")), questions.map { it.answer })
     }
 
+    @Test fun issueReportUsesUtf8AndOnlyIncludesRepairRecordsFromCurrentPreview() {
+        val before = prefs.all.toMap()
+        val result = preview("题号,题干,答案\n1,保密正常题,甲\n3,,丙\n4,待修题,", "csv")
+        val bytes = java.io.ByteArrayOutputStream()
+        writeImportReport(bytes, result, null)
+        val text = bytes.toByteArray().toString(Charsets.UTF_8)
+        val report = org.json.JSONObject(text)
+        assertFalse(text.contains("保密正常题"))
+        val records = report.getJSONArray("records")
+        assertEquals(2, records.length())
+        assertEquals("3", records.getJSONObject(0).getString("number"))
+        assertTrue(records.getJSONObject(0).getString("original").contains("丙"))
+        assertEquals("待修题", records.getJSONObject(1).getJSONObject("questionFields").getString("question"))
+        assertTrue(report.getJSONArray("gaps").getString(0).contains("2–2"))
+        assertEquals(before, prefs.all)
+    }
+
+    @Test fun fileLevelFailureCanBeSavedWithoutCopyingTheInput() {
+        val bytes = java.io.ByteArrayOutputStream()
+        writeImportReport(bytes, null, "表头损坏")
+        val report = org.json.JSONObject(bytes.toString("UTF-8"))
+        assertEquals(0, report.getJSONArray("records").length())
+        assertEquals("表头损坏", report.getString("structureError"))
+        assertTrue(report.has("recovery"))
+    }
+
+    @Test fun invalidUtf8FollowingBomCannotFallBackToAnotherEncoding() {
+        val bytes = byteArrayOf(0xef.toByte(), 0xbb.toByte(), 0xbf.toByte(), 0xb0.toByte())
+        assertTrue(QuestionImportAssetExtractor.decodeDetailed(context, bytes, "bad.txt")
+            is QuestionImportAssetExtractor.DecodeResult.Failure)
+    }
+
     @Test fun invalidRecordAndMalformedCsvNeverSavePartialBank() {
         val old = prefs.all.toMap()
         val result = preview("""[{"type":"short","question":"合法"},null,{"question":""}]""")
@@ -210,7 +245,10 @@ class NativeImportFlowTest {
     }
 
     @Test fun appendPreservesOldIdentityAndLearningKeys() {
-        val objective = """[{"id":"q","question":"选择甲","type":"single","options":["甲","乙"],"answer":["A"]}]"""
+        val imageBytes = android.util.Base64.decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jaxkAAAAASUVORK5CYII=", android.util.Base64.DEFAULT)
+        val inline = android.util.Base64.encodeToString(imageBytes, android.util.Base64.NO_WRAP)
+        val objective = """[{"id":"q","question":"选择甲","type":"single","options":["甲","乙"],"answer":["A"],"images":[{"id":"old","localPath":"data:image/png;base64,$inline"}]}]"""
         save(preview(objective))
         val bank = QuizRepository.banks.last()
         val saved = bank.questions.single()
@@ -222,11 +260,40 @@ class NativeImportFlowTest {
         val history = listOf("study_records", "wrong_book", "favorite_questions").associateWith { key ->
             prefs.getString(key, null).also { assertTrue(key, !it.isNullOrBlank() && it != "[]") }
         }
-        save(preview(objective), bank.id)
+        assertTrue(QuizRepository.startPracticeSession(1, setOf(saved.type), randomize = false))
+        QuizRepository.toggleAnswer("A", false)
+        val sessionBefore = QuizRepository.currentPracticeSessionKey()
+        val before = prefs.all.toMap()
+        val staged = preview(objective)
+        ReviewedImport("取消", "", bank.id, staged)
+        assertEquals(before, prefs.all)
+        assertArrayEquals(imageBytes, java.io.File(saved.images.single().localPath).readBytes())
+        save(staged, bank.id)
+        assertEquals(sessionBefore, QuizRepository.currentPracticeSessionKey())
+        assertArrayEquals(imageBytes, java.io.File(saved.images.single().localPath).readBytes())
         val questions = QuizRepository.banks.last().questions
         assertEquals(saved, questions.first())
         assertNotEquals(saved.id, questions.last().id)
         history.forEach { (k, v) -> assertEquals(v, prefs.getString(k, null)) }
+    }
+
+    @Test fun inlineImagesWithCollidingIdsKeepDistinctBytes() {
+        fun png(color: Int): ByteArray {
+            val bmp = android.graphics.Bitmap.createBitmap(3, 3, android.graphics.Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(color)
+            return java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        }
+        val originals = listOf(png(android.graphics.Color.RED), png(android.graphics.Color.BLUE))
+        val images = org.json.JSONArray()
+        originals.forEach {
+            images.put(org.json.JSONObject().put("id", "same").put("localPath",
+                "data:image/png;base64," + android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP)))
+        }
+        val q = org.json.JSONObject().put("question", "图一与图二").put("type", "short").put("images", images)
+        save(preview(org.json.JSONArray().put(q).toString()))
+        val saved = QuizRepository.banks.last().questions.single().images
+        assertNotEquals(saved[0].localPath, saved[1].localPath)
+        saved.forEachIndexed { i, img -> assertArrayEquals(originals[i], java.io.File(img.localPath).readBytes()) }
     }
 
     @Test fun dualFileDisjointNumbersAreNotAssignedByPosition() {

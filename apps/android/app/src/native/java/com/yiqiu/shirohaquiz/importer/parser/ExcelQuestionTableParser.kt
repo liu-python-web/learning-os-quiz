@@ -90,7 +90,8 @@ object ExcelQuestionTableParser {
             }
             val first = seen.putIfAbsent(cells, label)
             result += SourceRow(label, q.takeIf { invalid.isEmpty() }, invalid, duplicateOf = first,
-                sourceNumber = number, scope = "$section/${q?.category.orEmpty()}")
+                sourceNumber = number, scope = "$section/${q?.category.orEmpty()}",
+                original = if (invalid.isNotEmpty()) org.json.JSONArray(cells).toString() else null)
         }
         require(mapping != null) { "未发现可识别的表头，请提供题干和答案、选项、解析或题型列。" }
         return result

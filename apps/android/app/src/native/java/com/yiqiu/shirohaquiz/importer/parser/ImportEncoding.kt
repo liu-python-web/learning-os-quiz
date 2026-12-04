@@ -53,6 +53,7 @@ internal object ImportEncoding {
             }
             return TextImportDecoder.DecodeResult.Success(text, choices.takeIf { it.size > 1 }.orEmpty())
         }
+        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) return damaged()
         val decoded = decode(bytes, gb)
         if (decoded == null || !readable(decoded) || encode(decoded, gb)?.contentEquals(bytes) != true) return damaged()
         val choices = mutableListOf(EncodingPreview("GB18030 / GBK", decoded))

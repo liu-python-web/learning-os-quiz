@@ -4439,11 +4439,8 @@ object QuizRepository {
                 if (parsed == null) {
                     image
                 } else {
-                    val safeImageId = image.id.ifBlank { "json_image_${index + 1}" }
-                        .replace(Regex("[^A-Za-z0-9_.-]"), "_")
-                        .take(96)
-                        .ifBlank { "json_image_${index + 1}" }
-                    val outFile = File(assetDir, "$safeImageId.${parsed.extension}")
+                    // IDs from different source records can repeat or sanitize to the same filename.
+                    val outFile = File.createTempFile("json_image_", ".${parsed.extension}", assetDir)
                     val saved = runCatching { outFile.writeBytes(parsed.bytes) }.isSuccess
                     if (saved) {
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -6284,6 +6281,8 @@ object QuizRepository {
         }
         return questionsArray
     }
+
+    internal fun reviewedQuestionFields(question: Question): JSONObject = questionToJson(question)
 
     private fun questionToJson(question: Question, assetMapping: MutableMap<String, BackupAsset>? = null): JSONObject {
         val questionJson = JSONObject()

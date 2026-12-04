@@ -62,7 +62,8 @@ internal object NativeImportPreview {
             val original = lines.subList(block.startLine - 1, end).dropLastWhile { it.isBlank() }
             val duplicate = seenText.putIfAbsent(Triple(block.category, number, original), location)
             SourceRow(location, q, if (q == null) "检测到候选题块，未能对应预览题，请核对原文" else "",
-                duplicateOf = duplicate, sourceNumber = number, scope = block.category)
+                duplicateOf = duplicate, sourceNumber = number, scope = block.category,
+                original = if (q == null) original.joinToString("\n") else null)
         } + bound.questions.mapIndexedNotNull { index, q ->
             if (q.id in mapped) null else SourceRow("解析位置 ${index + 1}（${q.number.ifBlank { "无题号" }}）", q)
         }
@@ -102,7 +103,8 @@ internal object NativeImportPreview {
             val duplicate = item?.let { seen.putIfAbsent(it.toString(), location) }
             val lostImage = q != null && q.images.size != (item?.optJSONArray("images")?.length() ?: 0)
             SourceRow(location, q.takeUnless { lostImage }, if (lostImage) "图片引用为空或无效" else problem,
-                duplicateOf = duplicate, sourceNumber = number, scope = item?.optString("category").orEmpty())
+                duplicateOf = duplicate, sourceNumber = number, scope = item?.optString("category").orEmpty(),
+                original = if (q == null || lostImage) items.opt(i).toString() else null)
         }
         fun name(vararg keys: String) = keys.map { bank?.optString(it).orEmpty() }.firstOrNull { it.isNotBlank() }.orEmpty()
         return Preview(structured(rows, "JSON 题库", emptyList(), true), name("name", "bankName", "title"), name("groupName", "group", "category"))

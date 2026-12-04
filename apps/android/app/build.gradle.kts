@@ -194,6 +194,7 @@ dependencies {
         add("nativeImplementation", "io.github.erweixin:ratex-android:0.1.15")
     }
     testImplementation("junit:junit:4.13.2")
+    add("testNativeImplementation", "androidx.compose.ui:ui-test-junit4:1.6.8")
     add("testNativeImplementation", "net.sf.kxml:kxml2:2.3.0")
     add("testNativeImplementation", "org.robolectric:robolectric:4.12.2")
     add("testNativeImplementation", "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.1")

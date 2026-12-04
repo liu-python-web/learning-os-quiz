@@ -96,7 +96,8 @@ data class SourceRow(
     val skipped: Boolean = false,
     val duplicateOf: String? = null,
     val sourceNumber: String = question?.number.orEmpty(),
-    val scope: String = question?.category.orEmpty()
+    val scope: String = question?.category.orEmpty(),
+    val original: String? = null
 )
 
 data class SourceAudit(val rows: List<SourceRow>, val exact: Boolean, val gaps: List<String>) {

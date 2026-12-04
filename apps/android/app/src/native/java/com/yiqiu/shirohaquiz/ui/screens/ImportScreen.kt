@@ -244,7 +244,30 @@ internal fun ImportScreen(
         }
     }
 
+    var structureFailure by remember { mutableStateOf<String?>(null) }
+    var pendingReport by remember { mutableStateOf<Pair<ImportResult?, String?>?>(null) }
+    val reportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val snapshot = pendingReport
+        pendingReport = null
+        if (uri != null && snapshot == null) {
+            statusText = "导入预览已关闭，请重新解析并保存报告。"
+            isStatusWarn = true
+        }
+        if (uri != null && snapshot != null) importScope.launch {
+            val saved = runCatching {
+                withContext(Dispatchers.IO) {
+                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use {
+                        writeImportReport(it, snapshot.first, snapshot.second)
+                    }
+                }
+            }
+            statusText = if (saved.isSuccess) "异常报告已保存。" else "报告写入失败，请重新选择目标文件。"
+            isStatusWarn = saved.isFailure
+        }
+    }
+
     fun clearParsedResult(clearImages: Boolean = false) {
+        structureFailure = null
         importResult = null
         editableQuestions = emptyList()
         reviewMode = false
@@ -580,7 +603,7 @@ internal fun ImportScreen(
             placeholder = "把标准题库文本粘贴到这里，或通过文件导入后在这里调整。",
             onValueChange = {
                 rawText = it
-                if (importResult != null || editableQuestions.isNotEmpty() || reviewMode || importedImages.isNotEmpty()) {
+                if (structureFailure != null || importResult != null || editableQuestions.isNotEmpty() || reviewMode || importedImages.isNotEmpty()) {
                     clearParsedResult(clearImages = true)
                 }
             },
@@ -597,7 +620,7 @@ internal fun ImportScreen(
             placeholder = "粘贴答案文本，或通过上方按钮选择答案文件。",
             onValueChange = {
                 answerText = it
-                if (importResult != null || editableQuestions.isNotEmpty() || reviewMode) {
+                if (structureFailure != null || importResult != null || editableQuestions.isNotEmpty() || reviewMode) {
                     clearParsedResult()
                 }
             },
@@ -662,6 +685,8 @@ internal fun ImportScreen(
                 }
                 is QuestionImportAssetExtractor.DecodeResult.Failure -> {
                     if (result.isSuccess) DiagnosticReport.record(DiagnosticEvent.IMPORT_SOURCE_REJECTED, fileType)
+                    clearParsedResult()
+                    structureFailure = decodeResult.userMessage
                     statusText = decodeResult.userMessage
                     isStatusWarn = true
                 }
@@ -715,6 +740,8 @@ internal fun ImportScreen(
                 }
                 is TextImportDecoder.DecodeResult.Failure -> {
                     if (result.isSuccess) DiagnosticReport.record(DiagnosticEvent.IMPORT_SOURCE_REJECTED, fileType)
+                    clearParsedResult()
+                    structureFailure = decodeResult.userMessage
                     statusText = decodeResult.userMessage
                     isStatusWarn = true
                 }
@@ -802,7 +829,8 @@ internal fun ImportScreen(
                     readWarnings.map { ImportWarning(WarningLevel.WARNING, null, it) }))
             }.onFailure { error ->
                 DiagnosticReport.record(DiagnosticEvent.IMPORT_PARSE_FAILED, fileType, error)
-                statusText = "解析失败：${error.message ?: "请检查题库文件格式"}"
+                structureFailure = if (error is IllegalArgumentException) error.message?.take(600) else "文件结构损坏，请检查源文件。"
+                statusText = "解析失败：${structureFailure.orEmpty()}"
                 isStatusWarn = true
             }
         }
@@ -1153,6 +1181,12 @@ internal fun ImportScreen(
             if (generalStatusText != null && (isStatusWarn || !isImportBusy)) {
                 NoticeCard(generalStatusText, warning = isStatusWarn)
             }
+            if (!isImportBusy && (importResult != null || structureFailure != null)) {
+                TextButton(onClick = {
+                    pendingReport = importResult to structureFailure
+                    reportPicker.launch("导入异常报告.json")
+                }) { Text("另存异常报告") }
+            }
         }
 
         if (isImportBusy) {
@@ -1240,7 +1274,7 @@ internal fun ImportScreen(
                         onValueChange = {
                             rawText = it
                             rawTextEditorExpanded = it.length <= LARGE_TEXT_PREVIEW_THRESHOLD
-                            if (importResult != null || editableQuestions.isNotEmpty() || reviewMode || importedImages.isNotEmpty()) {
+                            if (structureFailure != null || importResult != null || editableQuestions.isNotEmpty() || reviewMode || importedImages.isNotEmpty()) {
                                 clearParsedResult(clearImages = true)
                             }
                         },
@@ -1302,7 +1336,7 @@ internal fun ImportScreen(
                             onValueChange = {
                                 answerText = it
                                 answerTextEditorExpanded = it.length <= LARGE_TEXT_PREVIEW_THRESHOLD
-                                if (importResult != null || editableQuestions.isNotEmpty() || reviewMode) {
+                                if (structureFailure != null || importResult != null || editableQuestions.isNotEmpty() || reviewMode) {
                                     clearParsedResult()
                                 }
                             },
@@ -4368,14 +4402,14 @@ private fun markerValue(message: String, marker: String): String? {
 private fun warningBelongsToQuestion(warning: ImportWarning, question: Question): Boolean {
     val warningQuestionId = importWarningQuestionId(warning) ?: aiWarningQuestionId(warning)
     if (warningQuestionId != null) return warningQuestionId == question.id
-    return normalizeQuestionNumber(warning.questionNumber.orEmpty()) == normalizeQuestionNumber(question.number)
+    return warning.questionNumber != null && normalizeQuestionNumber(warning.questionNumber) == normalizeQuestionNumber(question.number)
 }
 
 private fun aiWarningBelongsToQuestion(warning: ImportWarning, question: Question): Boolean {
     return warningBelongsToQuestion(warning, question)
 }
 
-private fun displayImportWarningMessage(message: String): String {
+internal fun displayImportWarningMessage(message: String): String {
     val markerIndex = listOf(
         message.indexOf(AI_WARNING_ID_MARKER),
         message.indexOf(IMPORT_WARNING_ID_MARKER)
@@ -4638,7 +4672,7 @@ private fun firstMatchingQuestionIndex(
     }
 }
 
-private fun warningsForQuestion(question: Question, warnings: List<ImportWarning>): List<ImportWarning> {
+internal fun warningsForQuestion(question: Question, warnings: List<ImportWarning>): List<ImportWarning> {
     return dedupeImportWarnings(
         warnings.filter { warning ->
             warningBelongsToQuestion(warning, question)
@@ -4671,7 +4705,7 @@ private fun questionMatchesFilter(
     }
 }
 
-private fun hasReviewAnomaly(question: Question, warnings: List<ImportWarning>): Boolean {
+internal fun hasReviewAnomaly(question: Question, warnings: List<ImportWarning>): Boolean {
     return hasSoftReviewWarning(question, warnings) || hasHardReviewError(question, warnings)
 }
 
@@ -4913,6 +4947,7 @@ private fun EncodingChoiceDialog(choices: List<EncodingPreview>, onCancel: () ->
                 choices.forEachIndexed { i, option ->
                     TextButton(onClick = { index = i }) { Text(if (i == index) "✓ ${option.label}" else option.label) }
                 }
+                Text("请核对中文。局部混合编码可能产生可读但错误的文字，有疑问请取消并从原件重新导出。")
                 Text(choices[index].text.take(1200))
             }
         }, confirmButton = { TextButton(onClick = { onChoose(choices[index]) }) { Text("使用此文本") } },
@@ -4969,7 +5004,7 @@ private fun formatFileSize(bytes: Long): String {
     }
 }
 
-private fun readImportedContent(
+internal fun readImportedContent(
     context: Context,
     uri: Uri,
     fileName: String
