@@ -489,6 +489,21 @@ private fun resolveLocalDocSpec(target: String): LocalDocSpec? {
     }
 }
 
+/** Uses the same local table and code layout as the import guide. No link actions in questions. */
+@Composable
+internal fun QuestionBlocks(text: String, modifier: Modifier, prose: @Composable (String) -> Unit) {
+    val blocks = remember(text) { parseMarkdown(text).blocks }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        blocks.forEach { block ->
+            when (block) {
+                is MarkdownBlock.Paragraph -> prose(block.text)
+                is MarkdownBlock.Table -> WideMarkdownTable(block, maxOf(block.headers.size, block.rows.maxOfOrNull { it.size } ?: 0)) {}
+                else -> MarkdownBlockView(block) {}
+            }
+        }
+    }
+}
+
 @Composable
 private fun MarkdownBlockView(
     block: MarkdownBlock,

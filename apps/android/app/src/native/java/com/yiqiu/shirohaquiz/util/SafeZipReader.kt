@@ -2,7 +2,7 @@ package com.yiqiu.shirohaquiz.util
 
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
+import java.io.InputStream
 
 object SafeZipReader {
     fun normalizeEntryName(rawName: String): String {
@@ -24,7 +24,7 @@ object SafeZipReader {
     }
 
     fun readEntryBytes(
-        zip: ZipInputStream,
+        zip: InputStream,
         entry: ZipEntry,
         maxSize: Long,
         maxTotalRemaining: Long? = null

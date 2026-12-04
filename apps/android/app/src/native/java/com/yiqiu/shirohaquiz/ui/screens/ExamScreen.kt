@@ -78,6 +78,7 @@ import com.yiqiu.shirohaquiz.ui.components.ClozeAnswerInputs
 import com.yiqiu.shirohaquiz.ui.components.MultiBlankAnswerInputs
 import com.yiqiu.shirohaquiz.ui.components.NoticeCard
 import com.yiqiu.shirohaquiz.ui.components.QuizOptionCard
+import com.yiqiu.shirohaquiz.importer.model.imagesAt
 import com.yiqiu.shirohaquiz.ui.components.QuestionImagesBlock
 import com.yiqiu.shirohaquiz.ui.components.StatusChip
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaColors
@@ -875,7 +876,7 @@ private fun ActiveExamPanel(
         if (examQuestion.images.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
             Box(modifier = Modifier.fillMaxWidth().questionInkLayer(questionInk, "images")) {
-            QuestionImagesBlock(examQuestion.images, maxPreviewHeight = 360.dp, showMeta = true)
+            QuestionImagesBlock(examQuestion.imagesAt("stem"), maxPreviewHeight = 360.dp, showMeta = true)
             }
         }
         Spacer(Modifier.height(22.dp))
@@ -927,6 +928,7 @@ private fun ActiveExamPanel(
                         }
                     )
                     }
+                    QuestionImagesBlock(examQuestion.imagesAt("option:${option.originalKey}"))
                     Spacer(Modifier.height(if (QuizRepository.compactOptionsEnabled) 8.dp else 10.dp))
                 }
             }

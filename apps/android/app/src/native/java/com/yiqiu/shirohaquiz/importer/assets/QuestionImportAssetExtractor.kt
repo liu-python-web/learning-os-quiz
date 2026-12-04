@@ -1,22 +1,16 @@
 package com.yiqiu.shirohaquiz.importer.assets
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.yiqiu.shirohaquiz.importer.model.QuestionImage
 import com.yiqiu.shirohaquiz.importer.parser.EncodingPreview
 import com.yiqiu.shirohaquiz.importer.parser.ExcelQuestionTableParser
-import com.yiqiu.shirohaquiz.importer.parser.QuestionTextNormalizer
+import com.yiqiu.shirohaquiz.importer.parser.QuestionBlockSplitter
 import com.yiqiu.shirohaquiz.importer.parser.TextImportDecoder
-import com.yiqiu.shirohaquiz.util.SafeZipReader
-import java.io.ByteArrayOutputStream
+import com.yiqiu.shirohaquiz.state.QuizRepository
 import java.io.File
-import java.nio.charset.Charset
 import java.util.Locale
 import java.util.UUID
-import java.util.zip.ZipInputStream
-import kotlin.math.max
-import kotlin.math.roundToInt
 
 /**
  * Android-only importer helper for DOCX files that contain inline images.
@@ -60,6 +54,27 @@ object QuestionImportAssetExtractor {
     fun decodeDetailed(context: Context, bytes: ByteArray, fileName: String): DecodeResult {
         if (bytes.isEmpty()) return DecodeResult.Success(ImportedContent(""))
         val lowerName = fileName.lowercase(Locale.ROOT)
+        if (lowerName.substringAfterLast('.') in setOf("png", "jpg", "jpeg", "webp")) {
+            val dir = File(context.cacheDir, "quiz_import/page_${UUID.randomUUID()}")
+            return try {
+                check(dir.mkdirs())
+                val label = "页图或区域图 · " + File(fileName).name
+                val asset = saveQuestionImage(dir, File(fileName).name, 1, bytes).copy(sourceLocation = label)
+                val token = "assets/page-image"
+                val q = org.json.JSONObject().put("type", "short").put("question", label)
+                    .put("images", org.json.JSONArray().put(org.json.JSONObject().put("localPath", token)))
+                DecodeResult.Success(ImportedContent(org.json.JSONArray().put(q).toString(),
+                    listOf(ExtractedImportImage(token, asset)), listOf("已保留所选图像的原始字节，请编辑题目并核对归属。")))
+            } catch (e: Exception) {
+                dir.deleteRecursively()
+                DecodeResult.Failure("无法读取页图，支持 PNG、JPEG、WebP，单图限 10 MiB 和 6400 万像素。")
+            }
+        }
+        if (lowerName.endsWith(".pdf")) {
+            if (bytes.size < 32 || !bytes.take(5).toByteArray().contentEquals("%PDF-".toByteArray())) return DecodeResult.Failure("PDF 文件头无效。")
+            return PdfPageImport.read(context, bytes)
+        }
+        if (lowerName.endsWith(".zip")) return readBankZip(context, bytes)
         return if (lowerName.endsWith(".docx") || (looksLikeDocx(bytes) && !lowerName.endsWith(".xlsx"))) {
             decodeDocxWithImagesDetailed(context, bytes, fileName)
         } else if (lowerName.endsWith(".xlsx")) {
@@ -69,32 +84,60 @@ object QuestionImportAssetExtractor {
         }
     }
 
+    private fun readBankZip(context: Context, bytes: ByteArray): DecodeResult {
+        val dir = File(context.cacheDir, "quiz_import/zip_${UUID.randomUUID()}")
+        return try {
+            val entries = readZipEntries(bytes)
+            val json = entries.singleOrNull {
+                '/' !in it.name && it.name.endsWith(".json", true)
+            } ?: return DecodeResult.Failure("ZIP 需要一个题库 JSON。完整学习备份请走数据管理。")
+            val decoded = TextImportDecoder.decodeDetailed(json.bytes, "bank.json")
+            require(decoded is TextImportDecoder.DecodeResult.Success && decoded.choices.isEmpty()) { "ZIP 内 JSON 请使用严格 UTF-8。" }
+            val warnings = mutableListOf<String>()
+            val images = entries.filter { it.name.startsWith("assets/") }.mapIndexedNotNull { i, entry ->
+                dir.mkdirs()
+                val image = runCatching { saveQuestionImage(dir, File(entry.name).name, i + 1, entry.bytes) }.getOrNull()
+                if (image == null) warnings += "${entry.name}：图片无法读取或超限"
+                image?.let { ExtractedImportImage(entry.name, it.copy(sourceLocation = entry.name)) }
+            }
+            DecodeResult.Success(ImportedContent(decoded.text, images, warnings))
+        } catch (e: Exception) {
+            dir.deleteRecursively()
+            DecodeResult.Failure("题库 ZIP 损坏、路径或编码无效、条目重复或超过上限。")
+        }
+    }
+
     private fun decodeXlsxWithImagesDetailed(context: Context, bytes: ByteArray, fileName: String): DecodeResult {
         val textFallback = { TextImportDecoder.decodeDetailed(bytes, fileName).toImportedContentResult() }
-        val entries = runCatching { readZipEntries(bytes) }.getOrElse { return textFallback() }
+        val entries = runCatching { readZipEntries(bytes) }.getOrElse { return DecodeResult.Failure("工作表损坏、条目重复或超过读取上限。") }
         val byPath = entries.associateBy { it.name }
         val markersBySheetRow = mutableMapOf<String, MutableMap<Int, MutableList<String>>>()
         val extracted = mutableListOf<ExtractedImportImage>()
-        val locations = mutableMapOf<String, String>()
+        val columns = mutableMapOf<String, Int>()
+        val fields = mutableMapOf<String, String>()
         val warnings = mutableListOf<String>()
-        val sessionDir = File(context.filesDir, "question_assets/import_${UUID.randomUUID()}").apply { mkdirs() }
+        val sessionDir = File(context.cacheDir, "quiz_import/import_${UUID.randomUUID()}").apply { mkdirs() }
 
+        val mediaFiles = mutableMapOf<String, QuestionImage>()
         entries.filter { it.name.matches(Regex("""xl/worksheets/sheet\d+\.xml""")) }.forEach { sheet ->
             val sheetXml = sheet.bytes.toString(Charsets.UTF_8)
             val sheetName = sheet.name.substringAfterLast('/')
             val sheetRelsPath = sheet.name.replaceAfterLast('/', "_rels/$sheetName.rels")
-            val sheetRels = parseXlsxRelationships(byPath[sheetRelsPath]?.bytes?.toString(Charsets.UTF_8).orEmpty())
+            val sheetRels = parseRelationships(byPath[sheetRelsPath]?.bytes?.toString(Charsets.UTF_8).orEmpty())
             val drawingIds = Regex("""<(?:\w+:)?drawing\b[^>]*\br:id="([^"]+)"""")
                 .findAll(sheetXml).map { it.groupValues[1] }.toList()
             drawingIds.forEach drawingLoop@ { drawingId ->
-                val relation = sheetRels[drawingId] ?: return@drawingLoop
-                if (!relation.first.endsWith("/drawing")) return@drawingLoop
-                val drawingPath = resolveXlsxPart(sheet.name, relation.second) ?: return@drawingLoop
-                val drawingXml = byPath[drawingPath]?.bytes?.toString(Charsets.UTF_8) ?: return@drawingLoop
+                val relation = sheetRels[drawingId]?.takeIf { it.first.endsWith("/drawing") }
+                val drawingPath = relation?.let { resolvePart(sheet.name, it.second) }
+                val drawingXml = byPath[drawingPath]?.bytes?.toString(Charsets.UTF_8)
+                if (drawingPath == null || drawingXml == null) {
+                    warnings += "$sheetName：绘图关系缺失、外链或路径无效"
+                    return@drawingLoop
+                }
                 val drawingName = drawingPath.substringAfterLast('/')
                 val drawingRelsPath = drawingPath.replaceAfterLast('/', "_rels/$drawingName.rels")
-                val mediaRels = parseXlsxRelationships(byPath[drawingRelsPath]?.bytes?.toString(Charsets.UTF_8).orEmpty())
-                val anchors = Regex("""<(?:\w+:)?(?:oneCellAnchor|twoCellAnchor)\b[\s\S]*?</(?:\w+:)?(?:oneCellAnchor|twoCellAnchor)>""")
+                val mediaRels = parseRelationships(byPath[drawingRelsPath]?.bytes?.toString(Charsets.UTF_8).orEmpty())
+                val anchors = Regex("""<(?:\w+:)?(?:oneCellAnchor|twoCellAnchor|absoluteAnchor)\b[\s\S]*?</(?:\w+:)?(?:oneCellAnchor|twoCellAnchor|absoluteAnchor)>""")
                     .findAll(drawingXml)
                 anchors.forEach anchorLoop@ { match ->
                     val anchor = match.value
@@ -102,41 +145,51 @@ object QuestionImportAssetExtractor {
                         .find(anchor)?.groupValues?.get(1)?.toIntOrNull()?.plus(1)
                     val lastRow = Regex("""<(?:\w+:)?to>\s*[\s\S]*?<(?:\w+:)?row>(\d+)</(?:\w+:)?row>""")
                         .find(anchor)?.groupValues?.get(1)?.toIntOrNull()?.plus(1)
-                    val location = "$sheetName 第 ${row ?: "?"} 行"
-                    val embed = Regex("""<(?:\w+:)?blip\b[^>]*\br:embed="([^"]+)"""")
-                        .find(anchor)?.groupValues?.get(1)
-                    if (embed == null) {
+                    fun anchorColumn(point: String) = Regex("""<(?:\w+:)?$point>.*?<(?:\w+:)?col>(\d+)</(?:\w+:)?col>.*?</(?:\w+:)?$point>""", RegexOption.DOT_MATCHES_ALL)
+                        .find(anchor)?.groupValues?.get(1)?.toIntOrNull()
+                    val column = anchorColumn("from")
+                    val endColumn = anchorColumn("to")
+                    val location = "$sheetName 第 ${row ?: "?"} 行 第 ${column?.plus(1) ?: "?"} 列"
+                    val embeds = Regex("""<(?:\w+:)?blip\b[^>]*\br:embed="([^"]+)"""")
+                        .findAll(anchor).map { it.groupValues[1] }.toList()
+                    if (embeds.isEmpty()) {
                         warnings += "$location：图片未内嵌或使用外部链接，需人工核对"
                         return@anchorLoop
                     }
-                    if (row == null || row < 1 || (lastRow != null && lastRow > row)) {
-                        warnings += "$location：图片锚点跨行或无效，需人工核对"
-                        return@anchorLoop
+                    embeds.forEach imageLoop@ { embed ->
+                        val mediaRel = mediaRels[embed]
+                        val mediaPath = mediaRel?.takeIf { it.first.endsWith("/image") }
+                            ?.let { resolvePart(drawingPath, it.second) }
+                        val media = mediaPath?.takeIf { it.startsWith("xl/media/") }?.let(byPath::get)
+                        if (media == null || !media.name.lowercase(Locale.ROOT).matches(Regex(""".*\.(png|jpe?g|webp)"""))) {
+                            warnings += "$location：图片资源缺失或格式不支持"
+                            return@imageLoop
+                        }
+                        val order = extracted.size + 1
+                        require(order <= 500) { "图片引用超过上限" }
+                        val marker = marker(order)
+                        val image = runCatching {
+                            mediaFiles.getOrPut(media.name) { saveQuestionImage(sessionDir, File(media.name).name, order, media.bytes) }
+                        }.getOrNull()
+                        if (image == null) {
+                            warnings += "$location：图片无法读取或超过上限"
+                            return@imageLoop
+                        }
+                        extracted += ExtractedImportImage(marker, image.copy(id = UUID.randomUUID().toString(), order = order,
+                            field = "unassigned", sourceLocation = location))
+                        if (embeds.size != 1 || row == null || row < 1 || column == null || column !in 0..16383 ||
+                            (lastRow != null && row != lastRow) || (endColumn != null && endColumn != column)) {
+                            warnings += "$location：图片成组、跨单元格或锚点无效，请指定题目与字段"
+                        } else {
+                            columns[marker] = column
+                            markersBySheetRow.getOrPut(sheet.name) { mutableMapOf() }.getOrPut(row) { mutableListOf() }.add(marker)
+                        }
                     }
-                    val mediaRel = mediaRels[embed]
-                    val mediaPath = mediaRel?.takeIf { it.first.endsWith("/image") }
-                        ?.let { resolveXlsxPart(drawingPath, it.second) }
-                    val media = mediaPath?.takeIf { it.startsWith("xl/media/") }?.let(byPath::get)
-                    if (media == null || !media.name.lowercase(Locale.ROOT).matches(Regex(""".*\.(png|jpe?g|webp)"""))) {
-                        warnings += "$location：图片资源缺失或格式不支持"
-                        return@anchorLoop
-                    }
-                    val marker = QuestionImageMarker.canonical("img_${(extracted.size + 1).toString().padStart(4, '0')}")
-                    val image = runCatching {
-                        saveQuestionImage(sessionDir, File(media.name).name, extracted.size + 1, media.bytes)
-                    }.getOrNull()
-                    if (image?.width == null || image.height == null) {
-                        image?.localPath?.let { File(it).delete() }
-                        warnings += "$location：图片无法解码"
-                        return@anchorLoop
-                    }
-                    extracted += ExtractedImportImage(marker, image)
-                    locations[marker] = location
-                    markersBySheetRow.getOrPut(sheet.name) { mutableMapOf() }
-                        .getOrPut(row) { mutableListOf() }.add(marker)
                 }
             }
         }
+        keepUnplacedMedia(entries.filter { it.name.startsWith("xl/media/") && it.name !in mediaFiles },
+            sessionDir, extracted, warnings)
         if (extracted.isEmpty()) {
             sessionDir.delete()
             return when (val fallback = textFallback()) {
@@ -144,31 +197,35 @@ object QuestionImportAssetExtractor {
                 is DecodeResult.Failure -> fallback
             }
         }
-        val text = TextImportDecoder.decodeXlsxWithMarkers(bytes, markersBySheetRow) ?: run {
-            extracted.forEach { File(it.image.localPath).delete() }
-            sessionDir.delete()
-            return textFallback()
+        val text = TextImportDecoder.decodeXlsxWithMarkers(bytes, markersBySheetRow) { token, headers ->
+            val column = columns[token]
+            val field = headers[column]?.let(ExcelQuestionTableParser::imageField)
+            if (field != null) fields[token] = field
+            column?.takeIf { field?.startsWith("option:") == true }
+        } ?: return DecodeResult.Failure("无法读取工作表内容")
+        val located = extracted.map { asset ->
+            val field = fields[asset.marker]
+            if (field == null) warnings += "${asset.image.sourceLocation}：请手选图片归属"
+            asset.copy(image = asset.image.copy(field = field ?: "unassigned"))
         }
-        val parsedQuestions = ExcelQuestionTableParser.parse(text)
-        val attached = extracted.filter { image -> parsedQuestions.any { it.question.contains(image.marker) } }
-        extracted.filterNot { it in attached }.forEach {
-            File(it.image.localPath).delete()
-            warnings += "${locations[it.marker]}：图片未能对应标准表格题目，需人工核对"
-        }
-        if (attached.isEmpty()) sessionDir.delete()
-        return DecodeResult.Success(ImportedContent(text, attached, warnings))
+        return DecodeResult.Success(ImportedContent(text, located, warnings.distinct()))
     }
 
-    private fun parseXlsxRelationships(xml: String): Map<String, Pair<String, String>> =
-        Regex("""<Relationship\b[^>]*>""").findAll(xml).mapNotNull { match ->
+    private fun marker(order: Int) = QuestionImageMarker.canonical("img_" + order.toString().padStart(4, '0'))
+
+    private fun parseRelationships(xml: String): Map<String, Pair<String, String>> {
+        val ids = mutableSetOf<String>()
+        return Regex("""<Relationship\b[^>]*>""").findAll(xml).mapNotNull { match ->
             val attrs = Regex("""\b([A-Za-z]+)="([^"]*)"""").findAll(match.value)
                 .associate { it.groupValues[1] to it.groupValues[2] }
             val id = attrs["Id"] ?: return@mapNotNull null
+            require(ids.add(id)) { "文档中存在重复的关系标识。" }
             if (attrs["TargetMode"].equals("External", ignoreCase = true)) return@mapNotNull null
             id to ((attrs["Type"].orEmpty()) to (attrs["Target"].orEmpty()))
         }.toMap()
+    }
 
-    private fun resolveXlsxPart(base: String, target: String): String? {
+    private fun resolvePart(base: String, target: String): String? {
         if (target.isBlank() || target.contains(':') || target.startsWith("//")) return null
         val raw = if (target.startsWith('/')) target.removePrefix("/") else base.substringBeforeLast('/') + "/" + target
         val parts = mutableListOf<String>()
@@ -179,7 +236,7 @@ object QuestionImportAssetExtractor {
                 else -> parts += part
             }
         }
-        return parts.joinToString("/").takeIf { it.startsWith("xl/") }
+        return parts.joinToString("/").takeIf { it.startsWith(base.substringBefore('/') + "/") }
     }
 
     private fun decodeDocxWithImagesDetailed(context: Context, bytes: ByteArray, fileName: String): DecodeResult {
@@ -192,54 +249,84 @@ object QuestionImportAssetExtractor {
         val documentXml = entries.firstOrNull { it.name == "word/document.xml" }?.bytes?.toString(Charsets.UTF_8)
             ?: return TextImportDecoder.decodeDetailed(bytes, fileName).toImportedContentResult()
         val relationshipsXml = entries.firstOrNull { it.name == "word/_rels/document.xml.rels" }?.bytes?.toString(Charsets.UTF_8).orEmpty()
-        val relationshipTargets = parseRelationships(relationshipsXml)
-        val mediaByName = entries
-            .filter { it.name.startsWith("word/media/") }
-            .associateBy { it.name }
-
-        if (mediaByName.isEmpty()) {
-            return TextImportDecoder.decodeDetailed(bytes, fileName).toImportedContentResult()
+        val relations = parseRelationships(relationshipsXml)
+        val media = entries.filter { it.name.startsWith("word/media/") }.associateBy { it.name }
+        val paragraphs = Regex("""<w:p\b[\s\S]*?</w:p>""").findAll(documentXml).map { it.value }.toList()
+        val lines = mutableListOf<String>()
+        val starts = paragraphs.map { paragraph ->
+            val line = lines.size
+            lines.addAll(TextImportDecoder.extractTextFromWordParagraphXml(paragraph).lines())
+            line
         }
-
-        val sessionDir = File(context.filesDir, "question_assets/import_${System.currentTimeMillis()}").apply { mkdirs() }
-        val extracted = mutableListOf<ExtractedImportImage>()
-        val builder = StringBuilder()
-        var order = 0
-
-        val paragraphRegex = Regex("""<w:p[\s\S]*?</w:p>""")
-        val paragraphMatches = paragraphRegex.findAll(documentXml).toList()
-        if (paragraphMatches.isEmpty()) {
-            return TextImportDecoder.decodeDetailed(bytes, fileName).toImportedContentResult()
-        }
-
-        paragraphMatches.forEach { paragraphMatch ->
-            val paragraphXml = paragraphMatch.value
-            val paragraphText = extractTextFromParagraph(paragraphXml).trimEnd()
-            if (paragraphText.isNotBlank()) {
-                builder.append(paragraphText).append('\n')
+        val blocks = QuestionBlockSplitter.split(lines.joinToString("\n"))
+        val warnings = mutableListOf<String>()
+        val sessionDir = File(context.cacheDir, "quiz_import/import_${UUID.randomUUID()}")
+        val files = mutableMapOf<String, QuestionImage>()
+        val images = mutableListOf<ExtractedImportImage>()
+        paragraphs.forEachIndexed { i, paragraph ->
+            val location = "word/document.xml 第 ${i + 1} 段"
+            if ("r:link=" in paragraph || "<v:imagedata" in paragraph) warnings += "$location：外链或旧式图片请从原文件核对"
+            val original = TextImportDecoder.extractTextFromWordParagraphXml(paragraph).trim()
+            val firstLine = starts[i]
+            val block = blocks.lastOrNull { it.startLine - 1 <= firstLine }
+            val mixed = Regex("""(?:^|\s)(?:[A-Ha-h][.、．)）]|(?:参考答案|正确答案|答案解析|答案|解析)[:：])""")
+                .findAll(original).any { it.range.first > 0 }
+            val field = when {
+                mixed || "<wp:anchor" in paragraph || block?.numberGenerated == true -> "unassigned"
+                original.isEmpty() || original.lines().size != 1 || block == null -> "unassigned"
+                block.startLine - 1 == firstLine -> "stem"
+                Regex("""^(?:参考答案|正确答案|答案)[:：]""").containsMatchIn(original) -> "answer"
+                Regex("""^(?:答案解析|解析|分析)[:：]""").containsMatchIn(original) -> "analysis"
+                else -> Regex("""^([A-Ha-h])[.、．)）:：]""").find(original)?.let { "option:" + it.groupValues[1].uppercase() } ?: "unassigned"
             }
-            extractEmbedIds(paragraphXml).forEach { relationId ->
-                val target = relationshipTargets[relationId] ?: return@forEach
-                val mediaName = normalizeWordTarget(target)
-                val imageBytes = mediaByName[mediaName]?.bytes ?: return@forEach
-                order += 1
-                val marker = QuestionImageMarker.canonical("img_${order.toString().padStart(4, '0')}")
-                val image = saveQuestionImage(
-                    dir = sessionDir,
-                    sourceName = File(mediaName).name,
-                    order = order,
-                    bytes = imageBytes
-                )
-                extracted += ExtractedImportImage(marker = marker, image = image)
-                builder.append(marker).append('\n')
+            Regex("""\br:embed="([^"]+)"""").findAll(paragraph).forEach { match ->
+                val relation = relations[match.groupValues[1]]
+                val path = relation?.takeIf { it.first.endsWith("/image") }?.let { resolvePart("word/document.xml", it.second) }
+                val entry = media[path]
+                if (entry == null) {
+                    warnings += "$location：图片资源或内嵌关系缺失"
+                } else {
+                    val order = images.size + 1
+                    require(order <= 500) { "图片引用超过上限" }
+                    val image = runCatching {
+                        files.getOrPut(entry.name) {
+                            sessionDir.mkdirs()
+                            saveQuestionImage(sessionDir, File(entry.name).name, order, entry.bytes)
+                        }
+                    }.getOrNull()
+                    if (image == null) warnings += "$location：图片格式或尺寸不支持"
+                    else {
+                        val token = marker(order)
+                        images += ExtractedImportImage(token, image.copy(id = UUID.randomUUID().toString(), field = field,
+                            sourceLocation = location, order = order))
+                        if (field == "unassigned" || block == null) warnings += "$location：图片需要手选题目与字段"
+                        else {
+                            lines[block.startLine - 1] += " $token"
+                            if (field.startsWith("option:") && original.matches(Regex("""[A-Ha-h][.、．)）:：]"""))) {
+                                lines[firstLine] += "（见选项图）"
+                            }
+                        }
+                    }
+                }
             }
         }
+        keepUnplacedMedia(media.values.filter { it.name !in files }, sessionDir, images, warnings)
+        val text = lines.joinToString("\n").trim()
+        if (text.isBlank()) return DecodeResult.Failure("文档没有可识别的正文，请提供带题号的文本。")
+        return DecodeResult.Success(ImportedContent(text, images, warnings.distinct()))
+    }
 
-        val normalized = QuestionTextNormalizer.normalize(builder.toString())
-        return if (normalized.isBlank()) {
-            TextImportDecoder.decodeDetailed(bytes, fileName).toImportedContentResult()
-        } else {
-            DecodeResult.Success(ImportedContent(normalized, extracted))
+    private fun keepUnplacedMedia(entries: List<RawZipEntry>, dir: File, images: MutableList<ExtractedImportImage>,
+                                  warnings: MutableList<String>) {
+        entries.forEach { entry ->
+            val order = images.size + 1
+            require(order <= 500) { "图片引用超过上限" }
+            dir.mkdirs()
+            val image = runCatching { saveQuestionImage(dir, File(entry.name).name, order, entry.bytes) }.getOrNull()
+            if (image != null) {
+                images += ExtractedImportImage(marker(order), image.copy(field = "unassigned", sourceLocation = entry.name))
+                warnings += "${entry.name}：未找到唯一正文位置，请核对后手选归属"
+            } else warnings += "${entry.name}：媒体格式或尺寸不支持"
         }
     }
 
@@ -250,30 +337,9 @@ object QuestionImportAssetExtractor {
         }
     }
 
-    private fun readZipEntries(bytes: ByteArray): List<RawZipEntry> {
-        val maxTotalSize = 50L * 1024 * 1024
-        val maxEntrySize = 10L * 1024 * 1024
-        val maxEntries = 500
-        var totalSize = 0L
-        return buildList {
-            ZipInputStream(bytes.inputStream()).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    if (entry.isDirectory) continue
-                    require(size < maxEntries) { "文档条目超过上限" }
-                    val name = SafeZipReader.normalizeEntryName(entry.name)
-                    val data = SafeZipReader.readEntryBytes(
-                        zip = zip,
-                        entry = entry,
-                        maxSize = maxEntrySize,
-                        maxTotalRemaining = maxTotalSize - totalSize
-                    )
-                    totalSize += data.size
-                    add(RawZipEntry(name, data))
-                }
-            }
-        }
-    }
+    private fun readZipEntries(bytes: ByteArray): List<RawZipEntry> =
+        QuizRepository.validatedZipEntries(bytes, countLimit = 500, assetLimit = 10 * 1024 * 1024,
+            jsonLimit = 10 * 1024 * 1024, totalLimit = 50 * 1024 * 1024).map { RawZipEntry(it.key, it.value) }
 
     private fun looksLikeDocx(bytes: ByteArray): Boolean {
         return bytes.size >= 4 &&
@@ -283,31 +349,12 @@ object QuestionImportAssetExtractor {
             bytes[3] == 4.toByte()
     }
 
-    private fun parseRelationships(xml: String): Map<String, String> {
-        if (xml.isBlank()) return emptyMap()
-        val regex = Regex("""<Relationship[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"[^>]*/?>""")
-        return regex.findAll(xml).associate { match ->
-            match.groupValues[1] to match.groupValues[2]
-        }
-    }
-
-    private fun normalizeWordTarget(target: String): String {
-        val clean = target.replace("\\", "/").removePrefix("/")
-        return when {
-            clean.startsWith("word/") -> clean
-            clean.startsWith("media/") -> "word/$clean"
-            clean.startsWith("../") -> "word/${clean.removePrefix("../")}".replace("word/word/", "word/")
-            else -> "word/$clean"
-        }
-    }
-
-    private fun extractEmbedIds(xml: String): List<String> {
-        val embedRegex = Regex("""r:embed="([^"]+)"""")
-        return embedRegex.findAll(xml).map { it.groupValues[1] }.distinct().toList()
-    }
-
-    private fun extractTextFromParagraph(xml: String): String {
-        return TextImportDecoder.extractTextFromWordParagraphXml(xml)
+    internal fun originalImageExtension(bytes: ByteArray): String? = when {
+        bytes.size >= 8 && bytes.copyOfRange(0, 8).contentEquals(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)) -> "png"
+        bytes.size >= 3 && bytes[0] == (-1).toByte() && bytes[1] == (-40).toByte() && bytes[2] == (-1).toByte() -> "jpg"
+        bytes.size >= 12 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+            String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> "webp"
+        else -> null
     }
 
     fun saveQuestionImage(
@@ -316,87 +363,20 @@ object QuestionImportAssetExtractor {
         order: Int,
         bytes: ByteArray
     ): QuestionImage {
-        val lower = sourceName.lowercase(Locale.ROOT)
-        val ext = when {
-            lower.endsWith(".png") -> "png"
-            lower.endsWith(".webp") -> "webp"
-            lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "jpg"
-            else -> "png"
-        }
-        val processed = processImageBytes(bytes, ext)
-        val outFile = File(dir, "img_${order.toString().padStart(4, '0')}.${processed.extension}")
-        outFile.writeBytes(processed.bytes)
-        return QuestionImage(
-            localPath = outFile.absolutePath,
-            sourceName = sourceName,
-            order = order,
-            width = processed.width,
-            height = processed.height,
-            sizeBytes = outFile.length()
-        )
-    }
-
-    private data class ProcessedImage(
-        val bytes: ByteArray,
-        val extension: String,
-        val width: Int?,
-        val height: Int?
-    )
-
-    private fun processImageBytes(bytes: ByteArray, ext: String): ProcessedImage {
+        require(bytes.size in 1..10 * 1024 * 1024) { "图片文件超过上限或为空" }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        val originalWidth = bounds.outWidth.takeIf { it > 0 }
-        val originalHeight = bounds.outHeight.takeIf { it > 0 }
-        val maxDimension = max(originalWidth ?: 0, originalHeight ?: 0)
-
-        val shouldKeepOriginal = bytes.size <= 800_000 && maxDimension <= 1400
-        if (shouldKeepOriginal || originalWidth == null || originalHeight == null) {
-            return ProcessedImage(bytes, ext, originalWidth, originalHeight)
+        require(bounds.outWidth > 0 && bounds.outHeight > 0 &&
+            bounds.outWidth.toLong() * bounds.outHeight <= 64_000_000L) { "图片无效或像素数超过上限" }
+        val ext = requireNotNull(originalImageExtension(bytes)) { "仅支持 PNG、JPEG 和 WebP 题图" }
+        val outFile = File.createTempFile("image_", ".$ext", dir)
+        try {
+            outFile.writeBytes(bytes)
+        } catch (e: Exception) {
+            outFile.delete()
+            throw e
         }
-
-        val targetMax = 1200
-        var sampleSize = 1
-        while (maxDimension / sampleSize > targetMax * 2) sampleSize *= 2
-        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val decoded = try {
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
-        } catch (_: OutOfMemoryError) {
-            null
-        } ?: return ProcessedImage(bytes, ext, originalWidth, originalHeight)
-
-        val scale = targetMax.toFloat() / max(decoded.width, decoded.height).toFloat()
-        val scaled = try {
-            if (scale < 1f) {
-                Bitmap.createScaledBitmap(
-                    decoded,
-                    (decoded.width * scale).roundToInt().coerceAtLeast(1),
-                    (decoded.height * scale).roundToInt().coerceAtLeast(1),
-                    true
-                )
-            } else {
-                decoded
-            }
-        } catch (_: OutOfMemoryError) {
-            decoded.recycle()
-            return ProcessedImage(bytes, ext, originalWidth, originalHeight)
-        }
-
-        val output = ByteArrayOutputStream()
-        val format = if (ext == "png" && decoded.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
-        val extension = if (format == Bitmap.CompressFormat.PNG) "png" else "jpg"
-        val quality = if (format == Bitmap.CompressFormat.PNG) 100 else 88
-        scaled.compress(format, quality, output)
-        val finalWidth = scaled.width
-        val finalHeight = scaled.height
-        if (scaled !== decoded) scaled.recycle()
-        decoded.recycle()
-
-        return ProcessedImage(
-            bytes = output.toByteArray(),
-            extension = extension,
-            width = finalWidth,
-            height = finalHeight
-        )
+        return QuestionImage(localPath = outFile.absolutePath, sourceName = sourceName, order = order,
+            width = bounds.outWidth, height = bounds.outHeight, sizeBytes = bytes.size.toLong())
     }
 }

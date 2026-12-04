@@ -236,6 +236,27 @@ fun DataManagementScreen(
         pendingExportBytes = null
     }
 
+    val restoreScope = rememberCoroutineScope()
+    var restoreBusy by remember { mutableStateOf(false) }
+    var restoreRequest by remember {
+        mutableStateOf<Pair<ByteArray, com.yiqiu.shirohaquiz.state.BackupContentPreview>?>(null)
+    }
+    val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) restoreScope.launch {
+            restoreBusy = true
+            val checked = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = requireNotNull(readBytesFromUri(context, uri, DiagnosticFileType.ZIP))
+                    val preview = QuizRepository.previewBackupBytes(bytes)
+                    require(preview.sourceKind == "shiroha_quiz_full_backup")
+                    bytes to preview
+                }
+            }
+            restoreBusy = false
+            checked.onSuccess { restoreRequest = it }.onFailure { statusText = "恢复失败：请选择可完整读取的「导出全部」ZIP。" }
+        }
+    }
+
     val importBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -321,6 +342,10 @@ fun DataManagementScreen(
                 )
             }
 
+            TextButton(enabled = !restoreBusy, onClick = { restorePicker.launch(arrayOf("application/zip", "*/*")) }) {
+                Text(if (restoreBusy) "正在检查完整备份…" else "从本地完整备份恢复")
+            }
+
             statusText?.let { message ->
                 Spacer(Modifier.height(10.dp))
                 NoticeCard(text = message, warning = message.contains("失败") || message.contains("清除"))
@@ -330,6 +355,18 @@ fun DataManagementScreen(
             FeaturePlanStrip(icon = Icons.Rounded.CloudUpload, title = "云端备份", desc = "WebDAV 备份与恢复。", onClick = onOpenCloudBackup)
         }
         BackToSettingsButton(onBack = onBack)
+    }
+
+    restoreRequest?.let { (bytes, preview) ->
+        AlertDialog(onDismissRequest = { restoreRequest = null }, title = { Text("用备份覆盖本机学习数据？") },
+            text = { Text("将恢复 ${preview.bankCount} 库、${preview.questionCount} 题、${preview.assetCount} 个素材，" +
+                "以及 ${preview.wrongCount} 条错题、${preview.favoriteCount} 条收藏、${preview.recordCount} 条记录。请先导出当前数据。") },
+            confirmButton = { TextButton(onClick = {
+                restoreRequest = null
+                statusText = QuizRepository.replaceContentFromBackupBytes(bytes)
+                selectedBankIds = QuizRepository.banks.map { it.id }.toSet()
+            }) { Text("确认覆盖恢复") } },
+            dismissButton = { TextButton(onClick = { restoreRequest = null }) { Text("取消") } })
     }
 
     if (showBankExportDialog) {
@@ -1666,7 +1703,9 @@ private fun BackToSettingsButton(
 
 private fun readBytesFromUri(context: Context, uri: Uri, fileType: DiagnosticFileType): ByteArray? {
     val result = runCatching {
-        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            com.yiqiu.shirohaquiz.util.SafeZipReader.readEntryBytes(stream, java.util.zip.ZipEntry("backup"), BACKUP_FILE_BLOCK_BYTES)
+        }
     }
     return result.getOrNull().also { bytes ->
         if (bytes == null || bytes.isEmpty()) {

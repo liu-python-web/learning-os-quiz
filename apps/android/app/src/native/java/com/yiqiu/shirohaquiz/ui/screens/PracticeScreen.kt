@@ -118,6 +118,7 @@ import com.yiqiu.shirohaquiz.ui.components.MultiBlankAnswerInputs
 import com.yiqiu.shirohaquiz.ui.components.NoticeCard
 import com.yiqiu.shirohaquiz.ui.components.QuizOptionCard
 import com.yiqiu.shirohaquiz.ui.components.QuizOptionResultStyle
+import com.yiqiu.shirohaquiz.importer.model.imagesAt
 import com.yiqiu.shirohaquiz.ui.components.QuestionImagesBlock
 import com.yiqiu.shirohaquiz.ui.components.QuizSessionExitIconButton
 import com.yiqiu.shirohaquiz.ui.components.ShirohaHeader
@@ -1206,7 +1207,7 @@ fun PracticeScreen(
             if (question.images.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
                 Box(modifier = Modifier.fillMaxWidth().questionInkLayer(questionInk, "images")) {
-                QuestionImagesBlock(question.images, maxPreviewHeight = 360.dp, showMeta = true)
+                QuestionImagesBlock(question.imagesAt("stem"), maxPreviewHeight = 360.dp, showMeta = true)
                 }
             }
             Spacer(Modifier.height(18.dp))
@@ -1260,6 +1261,7 @@ fun PracticeScreen(
                             }
                         )
                         }
+                        QuestionImagesBlock(question.imagesAt("option:${option.originalKey}"))
                         Spacer(Modifier.height(if (QuizRepository.compactOptionsEnabled) 8.dp else 10.dp))
                     }
                 }
@@ -1525,6 +1527,7 @@ fun PracticeScreen(
                     else -> "正确答案"
                 }
                 NoticeCard("$answerLabel：\n$answerText", warning = false, renderMath = true)
+                QuestionImagesBlock(question.imagesAt("answer"))
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "解析",
@@ -1541,6 +1544,7 @@ fun PracticeScreen(
                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                QuestionImagesBlock(question.imagesAt("analysis"))
                 if (canShowSingleQuestionAiAnalysis) {
                     Spacer(Modifier.height(14.dp))
                     SingleQuestionAiAnalysisPanel(

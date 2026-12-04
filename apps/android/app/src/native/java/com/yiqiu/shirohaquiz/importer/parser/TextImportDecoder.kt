@@ -169,12 +169,14 @@ object TextImportDecoder {
 
     internal fun decodeXlsxWithMarkers(
         bytes: ByteArray,
-        markersBySheetRow: Map<String, Map<Int, List<String>>>
-    ): String? = readZipEntriesResult(bytes).getOrNull()?.let { decodeXlsxFromEntries(it, markersBySheetRow) }
+        markersBySheetRow: Map<String, Map<Int, List<String>>>,
+        optionImageColumn: (String, Map<Int, String>) -> Int? = { _, _ -> null }
+    ): String? = readZipEntriesResult(bytes).getOrNull()?.let { decodeXlsxFromEntries(it, markersBySheetRow, optionImageColumn) }
 
     private fun decodeXlsxFromEntries(
         entries: List<RawZipEntry>,
-        markersBySheetRow: Map<String, Map<Int, List<String>>> = emptyMap()
+        markersBySheetRow: Map<String, Map<Int, List<String>>> = emptyMap(),
+        optionImageColumn: (String, Map<Int, String>) -> Int? = { _, _ -> null }
     ): String? {
         val sharedStrings = entries.firstOrNull { it.name == "xl/sharedStrings.xml" }
             ?.bytes
@@ -192,7 +194,7 @@ object TextImportDecoder {
             .mapNotNull { entry ->
                 extractSpreadsheetRows(
                     entry.bytes.toString(Charsets.UTF_8), sharedStrings,
-                    markersBySheetRow[entry.name].orEmpty()
+                    markersBySheetRow[entry.name].orEmpty(), optionImageColumn
                 )
                     .takeIf { it.isNotBlank() }
             }
@@ -518,9 +520,11 @@ object TextImportDecoder {
     private fun extractSpreadsheetRows(
         xml: String,
         sharedStrings: List<String>,
-        markersByRow: Map<Int, List<String>> = emptyMap()
+        markersByRow: Map<Int, List<String>> = emptyMap(),
+        optionImageColumn: (String, Map<Int, String>) -> Int? = { _, _ -> null }
     ): String {
         var stemColumn: Int? = null
+        var headers = emptyMap<Int, String>()
         var headerRowNumber: Int? = null
         var seenRows = 0
         val rows = Regex("""<(?:[A-Za-z0-9_]+:)?row\b[\s\S]*?</(?:[A-Za-z0-9_]+:)?row>""")
@@ -533,6 +537,7 @@ object TextImportDecoder {
                 Regex("""<(?:[A-Za-z0-9_]+:)?c\b[^>]*/>|<(?:[A-Za-z0-9_]+:)?c\b[\s\S]*?</(?:[A-Za-z0-9_]+:)?c>""").findAll(rowMatch.value).forEach { cellMatch ->
                     val cellXml = cellMatch.value
                     val columnIndex = extractCellColumnIndex(cellXml) ?: nextColumn
+                    require(columnIndex in 0..16383) { "工作表列号超限" }
                     nextColumn = columnIndex + 1
                     val cellText = extractSpreadsheetCellText(cellXml, sharedStrings)
                     if (!cellText.isNullOrBlank()) {
@@ -542,17 +547,22 @@ object TextImportDecoder {
                             .replace("\n", "\\n")
                     }
                 }
-                if (stemColumn == null || cells.values.any { it.trim() in setOf("题干", "题目", "题目内容", "问题") }) {
-                    val candidate = cells.entries.firstOrNull { (_, text) ->
-                        text.trim().lowercase(Locale.ROOT) in setOf("题干", "题目", "题目内容", "问题", "question", "stem", "title")
-                    }?.key
-                    if (candidate != null && cells.values.any { it.trim() in setOf("答案", "正确答案", "参考答案", "题型", "类型", "解析") }) {
+                if (markersByRow.isNotEmpty()) {
+                    fun values(row: Map<Int, String>) = (0..(row.keys.maxOrNull() ?: -1)).map { row[it].orEmpty() }
+                    val candidate = ExcelQuestionTableParser.imageStemColumn(values(cells), values(headers))
+                    if (candidate != null) {
+                        headers = cells.toMap()
                         stemColumn = candidate
                         headerRowNumber = rowNumber
                     }
                 }
                 val stem = stemColumn
                 if (stem != null && rowNumber != headerRowNumber && cells[stem]?.isNotBlank() == true && markersByRow[rowNumber]?.isNotEmpty() == true) {
+                    markersByRow.getValue(rowNumber).forEach { marker ->
+                        optionImageColumn(marker, headers)?.let { column ->
+                            if (cells[column].isNullOrBlank()) cells[column] = "（见选项图）"
+                        }
+                    }
                     cells[stem] = cells.getValue(stem) + " " + markersByRow.getValue(rowNumber).joinToString(" ")
                 }
                 if (cells.isEmpty()) {

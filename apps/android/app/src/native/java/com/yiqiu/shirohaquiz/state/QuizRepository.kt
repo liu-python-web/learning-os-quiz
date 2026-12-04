@@ -683,6 +683,8 @@ object QuizRepository {
         val target = targetId?.let { id -> requireNotNull(banks.find { it.id == id }) { "目标题库已移除" } }
         val assetDir = File(context.filesDir, "question_assets/import_json_${UUID.randomUUID()}")
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val previewRoot = File(context.cacheDir, "quiz_import").canonicalFile.toPath()
+        val promoted = mutableMapOf<String, String>()
         val usedIds = target?.questions.orEmpty().mapTo(mutableSetOf()) { it.id }
         val newBank = try {
             val additions = questions.mapIndexed { index, question ->
@@ -691,7 +693,21 @@ object QuizRepository {
                 val inline = embeds > 0 || question.images.any { it.localPath.startsWith("data:image/", true) }
                 val dir = File(assetDir, index.toString())
                 if (inline) check(dir.mkdirs()) { "无法创建题图目录" }
-                val converted = normalizeImportedQuestionAssets(question.copy(id = id), emptyMap(), dir)
+                val images = question.images.map { image ->
+                    val file = File(image.localPath)
+                    if (!file.isAbsolute || !file.canonicalFile.toPath().startsWith(previewRoot)) image else {
+                        val durablePath = promoted.getOrPut(image.localPath) {
+                            check(assetDir.isDirectory || assetDir.mkdirs())
+                            check(file.length() in 1..10L * 1024 * 1024) { "预览题图不可读，请重新选择文件" }
+                            val saved = File.createTempFile("original_", "." + file.extension, assetDir)
+                            file.copyTo(saved, overwrite = true)
+                            check(saved.length() == file.length())
+                            saved.absolutePath
+                        }
+                        image.copy(localPath = durablePath)
+                    }
+                }
+                val converted = normalizeImportedQuestionAssets(question.copy(id = id, images = images), emptyMap(), dir)
                 check(converted.images.size >= question.images.size + embeds &&
                     converted.images.none { it.localPath.startsWith("data:image/", true) }) { "题图未完整保存" }
                 sanitizeQuestion(converted)
@@ -3029,7 +3045,13 @@ object QuizRepository {
     )
 
     // ZipInputStream alone accepts a truncated/missing central directory. Verify both views.
-    private fun validatedZipEntries(bytes: ByteArray): Map<String, ByteArray> {
+    internal fun validatedZipEntries(
+        bytes: ByteArray,
+        countLimit: Int = BACKUP_COUNT_LIMIT,
+        assetLimit: Int = BACKUP_ENTRY_LIMIT,
+        jsonLimit: Int = BACKUP_JSON_LIMIT,
+        totalLimit: Int = BACKUP_TOTAL_LIMIT
+    ): Map<String, ByteArray> {
         fun u16(offset: Int): Int {
             require(offset >= 0 && offset + 2 <= bytes.size) { "ZIP header truncated" }
             return (bytes[offset].toInt() and 255) or ((bytes[offset + 1].toInt() and 255) shl 8)
@@ -3042,7 +3064,7 @@ object QuizRepository {
             "Multi-volume ZIP is unsupported"
         }
         val count = u16(end + 10)
-        require(count in 1..BACKUP_COUNT_LIMIT) { "ZIP entry count exceeded or empty ZIP" }
+        require(count in 1..countLimit) { "ZIP entry count exceeded or empty ZIP" }
         val centralOffset = u32(end + 16)
         require(centralOffset + u32(end + 12) == end.toLong()) { "Invalid ZIP directory bounds" }
         var cursor = centralOffset.toInt()
@@ -3056,13 +3078,13 @@ object QuizRepository {
             require(u16(cursor + 10) in listOf(0, 8) && u16(cursor + 34) == 0) { "Unsupported ZIP entry" }
             val size = u32(cursor + 24)
             declaredTotal += size
-            require(declaredTotal <= BACKUP_TOTAL_LIMIT) { "ZIP size limit exceeded" }
+            require(declaredTotal <= totalLimit) { "ZIP size limit exceeded" }
             val nameLength = u16(cursor + 28)
             val next = cursor.toLong() + 46 + nameLength + u16(cursor + 30) + u16(cursor + 32)
             require(next <= end && nameLength > 0) { "Truncated ZIP entry name" }
             val name = decodeBackupUtf8(bytes.copyOfRange(cursor + 46, cursor + 46 + nameLength))
             val cleanName = name.removeSuffix("/")
-            require(size <= if (cleanName.endsWith(".json", ignoreCase = true)) BACKUP_JSON_LIMIT else BACKUP_ENTRY_LIMIT) { "ZIP entry size limit exceeded" }
+            require(size <= if (cleanName.endsWith(".json", ignoreCase = true)) jsonLimit else assetLimit) { "ZIP entry size limit exceeded" }
             require(name == name.trim() && SafeZipReader.isSafeEntryName(cleanName) && names.add(cleanName)) {
                 "Unsafe or duplicate ZIP entry name"
             }
@@ -3108,8 +3130,8 @@ object QuizRepository {
             ordered.forEach { expected ->
                 val entry = zip.nextEntry ?: throw IllegalArgumentException("ZIP local entries missing")
                 require(entry.name == expected.name) { "ZIP directory/local name mismatch" }
-                val entryLimit = if (entry.name.endsWith(".json", ignoreCase = true)) BACKUP_JSON_LIMIT else BACKUP_ENTRY_LIMIT
-                val data = SafeZipReader.readEntryBytes(zip, entry, entryLimit.toLong(), BACKUP_TOTAL_LIMIT - total)
+                val entryLimit = if (entry.name.endsWith(".json", ignoreCase = true)) jsonLimit else assetLimit
+                val data = SafeZipReader.readEntryBytes(zip, entry, entryLimit.toLong(), totalLimit - total)
                 total += data.size
                 require(data.size.toLong() == expected.size && entry.crc == expected.crc) { "ZIP entry size/CRC mismatch" }
                 zip.closeEntry()
@@ -3924,31 +3946,8 @@ object QuizRepository {
     }
 
     private fun importBackupZip(context: Context, bytes: ByteArray): String {
-        val entries = mutableMapOf<String, ByteArray>()
-        var totalSize = 0L
-        val maxEntrySize = 20L * 1024 * 1024
-        val maxTotalSize = 100L * 1024 * 1024
-        val maxEntries = 1000
-        runCatching {
-            ZipInputStream(bytes.inputStream()).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    if (entry.isDirectory) continue
-                    if (entries.size >= maxEntries) {
-                        throw IllegalArgumentException("ZIP entry count exceeded.")
-                    }
-                    val name = SafeZipReader.normalizeEntryName(entry.name)
-                    val data = SafeZipReader.readEntryBytes(
-                        zip = zip,
-                        entry = entry,
-                        maxSize = if (name.endsWith(".json", ignoreCase = true)) BACKUP_JSON_LIMIT.toLong() else maxEntrySize,
-                        maxTotalRemaining = maxTotalSize - totalSize
-                    )
-                    totalSize += data.size
-                    entries[name] = data
-                    zip.closeEntry()
-                }
-            }
+        val entries = runCatching {
+            validatedZipEntries(bytes)
         }.getOrElse { failure ->
             DiagnosticReport.record(DiagnosticEvent.BACKUP_ZIP_INVALID, DiagnosticFileType.ZIP, failure)
             return "导入失败：ZIP 备份无法读取。"
@@ -3997,7 +3996,7 @@ object QuizRepository {
         val text = rawText.trim()
         if (text.isBlank()) return "导入失败：文件内容为空。"
 
-        val assetDir = File(context.filesDir, "question_assets/backup_${System.currentTimeMillis()}").apply { mkdirs() }
+        val assetDir = File(context.filesDir, "question_assets/backup_${UUID.randomUUID()}").apply { mkdirs() }
         val root = runCatching {
             if (text.startsWith("[")) {
                 val array = JSONArray(text)
@@ -4364,8 +4363,8 @@ object QuizRepository {
                 if (imageBytes == null) {
                     image
                 } else {
-                    val outFile = File(assetDir, File(backupPath).name)
-                    runCatching { outFile.writeBytes(imageBytes) }
+                    val outFile = File(assetDir, UUID.nameUUIDFromBytes(backupPath.toByteArray()).toString() + "." + File(backupPath).extension)
+                    if (!outFile.isFile) outFile.writeBytes(imageBytes)
                     image.copy(localPath = outFile.absolutePath, sizeBytes = outFile.length())
                 }
             }
@@ -4467,6 +4466,21 @@ object QuizRepository {
         val extension: String,
         val bytes: ByteArray
     )
+
+    internal fun reviewedDataImageIsReadable(uri: String): Boolean = runCatching {
+        require(uri.length <= 14 * 1024 * 1024)
+        val data = backupDataImage(uri)
+        require(data.bytes.size <= 10 * 1024 * 1024)
+        val format = com.yiqiu.shirohaquiz.importer.assets.QuestionImportAssetExtractor.originalImageExtension(data.bytes)
+        require(format == data.extension || when (data.extension) {
+            "gif" -> data.bytes.size >= 6 && String(data.bytes, 0, 6, Charsets.US_ASCII) in setOf("GIF87a", "GIF89a")
+            "bmp" -> data.bytes.size >= 2 && data.bytes[0] == 'B'.code.toByte() && data.bytes[1] == 'M'.code.toByte()
+            else -> false
+        })
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(data.bytes, 0, data.bytes.size, bounds)
+        bounds.outWidth > 0 && bounds.outHeight > 0 && bounds.outWidth.toLong() * bounds.outHeight <= 64_000_000
+    }.getOrDefault(false)
 
     private fun parseDataImageUri(dataUri: String): ParsedDataImage? {
         val match = Regex(
@@ -6124,7 +6138,9 @@ object QuizRepository {
                         order = imageJson.optInt("order", k + 1),
                         width = if (imageJson.has("width") && !imageJson.isNull("width")) imageJson.optInt("width") else null,
                         height = if (imageJson.has("height") && !imageJson.isNull("height")) imageJson.optInt("height") else null,
-                        sizeBytes = imageJson.optLong("sizeBytes")
+                        sizeBytes = imageJson.optLong("sizeBytes"),
+                        field = imageJson.optString("field", "stem"),
+                        sourceLocation = imageJson.optString("sourceLocation")
                     )
                 )
             }
@@ -6360,6 +6376,8 @@ object QuizRepository {
             imageJson.put("localPath", exportPath ?: image.localPath)
             imageJson.put("sourceName", image.sourceName)
             imageJson.put("order", image.order)
+            imageJson.put("field", image.field)
+            imageJson.put("sourceLocation", image.sourceLocation)
             imageJson.put("width", image.width)
             imageJson.put("height", image.height)
             imageJson.put("sizeBytes", image.sizeBytes)

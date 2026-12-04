@@ -4,6 +4,7 @@ import com.yiqiu.shirohaquiz.importer.assets.QuestionImageMarker
 import com.yiqiu.shirohaquiz.importer.model.ImportWarning
 import com.yiqiu.shirohaquiz.importer.model.MultiBlankSupport
 import com.yiqiu.shirohaquiz.importer.model.Question
+import com.yiqiu.shirohaquiz.importer.model.imageFields
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.importer.model.WarningLevel
 
@@ -22,6 +23,10 @@ object ImportValidator {
             if (question.options.any { it.key.isBlank() || it.text.isBlank() } ||
                 question.options.map { it.key.trim().uppercase() }.distinct().size != question.options.size) {
                 warnings += ImportWarning(WarningLevel.ERROR, question.number, "选项有空值或重复键")
+            }
+            val fields = question.imageFields()
+            if (question.images.any { it.field !in fields }) {
+                warnings += ImportWarning(WarningLevel.ERROR, question.number, "图片所属字段无效，请核对题目与选项")
             }
             if (question.images.any { image ->
                     !image.localPath.startsWith("data:image/", true) && !java.io.File(image.localPath).isFile

@@ -91,8 +91,9 @@ class XlsxImageRowBindingTest {
         """.trimIndent()
         val sheetRels = """<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"""
         val drawing = """<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-            <xdr:oneCellAnchor><xdr:from><xdr:row>0</xdr:row></xdr:from><a:blip r:embed="rId1"/></xdr:oneCellAnchor>
-            <xdr:oneCellAnchor><xdr:from><xdr:row>2</xdr:row></xdr:from><a:blip r:embed="rId2"/></xdr:oneCellAnchor>
+            <xdr:oneCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:row>0</xdr:row></xdr:from><a:blip r:embed="rId1"/></xdr:oneCellAnchor>
+            <xdr:oneCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:row>2</xdr:row></xdr:from><a:blip r:embed="rId2"/></xdr:oneCellAnchor>
+            <xdr:oneCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:row>3</xdr:row></xdr:from><a:blip r:embed="rId1"/><a:blip r:embed="rId2"/></xdr:oneCellAnchor>
             </xdr:wsDr>"""
         val drawingRels = """<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/header.png"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/question.png"/></Relationships>"""
         val png = ByteArrayOutputStream().also { stream ->
@@ -119,9 +120,10 @@ class XlsxImageRowBindingTest {
         assertTrue(decoded is QuestionImportAssetExtractor.DecodeResult.Success)
         val content = (decoded as QuestionImportAssetExtractor.DecodeResult.Success).content
         try {
-            assertEquals(1, content.images.size)
-            assertEquals("img_0002", QuestionImageMarker.markerId(content.images.single().marker))
-            assertTrue(File(content.images.single().image.localPath).isFile)
+            assertEquals(4, content.images.size)
+            assertTrue(content.images.takeLast(2).all { it.image.field == "unassigned" })
+            assertEquals("img_0002", QuestionImageMarker.markerId(content.images[1].marker))
+            assertTrue(File(content.images.last().image.localPath).isFile)
             assertTrue(content.warnings.any { it.contains("第 1 行") })
             val questions = ExcelQuestionTableParser.parse(content.text)
             val bound = QuestionImageBinder.attach(ImportResult(questions, "standard", emptyList(), ImportDiagnostics()), content.images)

@@ -26,7 +26,7 @@ internal object NativeImportPreview {
         val json = ext == "json" || start.startsWith("{") || Regex("""^\[\s*(?:\{|\]|null|")""").containsMatchIn(start)
         if (json) {
             require(answers == null) { "JSON 题库含独立答案字段，请使用单文件模式。" }
-            return jsonPreview(text)
+            return jsonPreview(text, images)
         }
         val csv = ext == "csv" || ExcelQuestionTableParser.hasCsvHeader(text.lineSequence().firstOrNull().orEmpty())
         val table = csv || (ext == "xlsx" && ExcelQuestionTableParser.hasTabHeader(text))
@@ -71,16 +71,21 @@ internal object NativeImportPreview {
         return Preview(bound.copy(diagnostics = bound.diagnostics.copy(audit = audit)))
     }
 
-    private fun jsonPreview(text: String): Preview {
+    private fun jsonPreview(text: String, images: List<ExtractedImportImage>): Preview {
         val tokener = JSONTokener(text)
         val root = tokener.nextValue()
         require(tokener.nextClean() == '\u0000') { "JSON 后有额外内容，请检查文件。" }
+        require((root as? JSONObject)?.optString("kind") != "shiroha_quiz_full_backup") {
+            "完整学习备份请从「我的 → 数据管理 → 从本地完整备份恢复」读取。"
+        }
         val bankList = (root as? JSONObject)?.optJSONArray("banks")
             ?: (root as? JSONArray)?.takeIf { arr -> (0 until arr.length()).any { arr.optJSONObject(it)?.has("questions") == true } }
         require(bankList == null || bankList.length() == 1) { "多题库 JSON 请从「我的 → 数据管理 → 导入题库」读取。" }
         val bank = bankList?.optJSONObject(0) ?: root as? JSONObject
         val items = bank?.optJSONArray("questions") ?: (root as? JSONArray)?.takeIf { bankList == null }
         require(items != null) { "JSON 需要题目数组或 questions 字段。" }
+        val assets = images.associateBy { it.marker }
+        val imageIds = mutableSetOf<String>()
         val seen = mutableMapOf<String, String>()
         val ids = mutableSetOf<String>()
         val rows = (0 until items.length()).map { i ->
@@ -100,11 +105,27 @@ internal object NativeImportPreview {
             }
             val parsed = if (item != null && problem.isEmpty()) QuizRepository.parseQuestion(item) else null
             val q = parsed?.let { if (it.id.isBlank() || !ids.add(it.id)) it.copy(id = UUID.randomUUID().toString().also(ids::add)) else it }
+            val invalidImage = q?.images.orEmpty().firstNotNullOfOrNull { image ->
+                val path = image.localPath
+                when {
+                    path in assets -> null
+                    path.startsWith("data:image/", true) -> if (QuizRepository.reviewedDataImageIsReadable(path)) null else "内嵌图片损坏或超过尺寸上限"
+                    path.startsWith("assets/") && com.yiqiu.shirohaquiz.util.SafeZipReader.isSafeEntryName(path) -> null
+                    else -> "外部、绝对或越界图片路径，请使用 assets/ 相对引用与素材 ZIP"
+                }
+            }
+            val resolved = q?.copy(images = q.images.mapIndexed { index, ref ->
+                val asset = assets[ref.localPath]?.image
+                (asset?.copy(field = ref.field, order = ref.order, sourceName = ref.sourceName.ifBlank { asset.sourceName },
+                    sourceLocation = ref.sourceLocation.ifBlank { asset.sourceLocation }) ?: ref).copy(
+                        id = ref.id.takeIf { it.isNotBlank() && imageIds.add(it) } ?: UUID.randomUUID().toString().also(imageIds::add),
+                        sourceLocation = ref.sourceLocation.ifBlank { asset?.sourceLocation ?: "$location.images[$index]" })
+            })
             val duplicate = item?.let { seen.putIfAbsent(it.toString(), location) }
             val lostImage = q != null && q.images.size != (item?.optJSONArray("images")?.length() ?: 0)
-            SourceRow(location, q.takeUnless { lostImage }, if (lostImage) "图片引用为空或无效" else problem,
+            SourceRow(location, resolved.takeUnless { lostImage || invalidImage != null }, invalidImage ?: if (lostImage) "图片引用为空或无效" else problem,
                 duplicateOf = duplicate, sourceNumber = number, scope = item?.optString("category").orEmpty(),
-                original = if (q == null || lostImage) items.opt(i).toString() else null)
+                original = if (q == null || lostImage || invalidImage != null) items.opt(i).toString() else null)
         }
         fun name(vararg keys: String) = keys.map { bank?.optString(it).orEmpty() }.firstOrNull { it.isNotBlank() }.orEmpty()
         return Preview(structured(rows, "JSON 题库", emptyList(), true), name("name", "bankName", "title"), name("groupName", "group", "category"))

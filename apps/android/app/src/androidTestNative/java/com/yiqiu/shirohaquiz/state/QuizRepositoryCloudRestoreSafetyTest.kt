@@ -31,13 +31,44 @@ class QuizRepositoryCloudRestoreSafetyInstrumentation : Instrumentation() {
         val result = Bundle()
         try {
             val count = QuizRepositoryCloudRestoreSafetyTest(targetContext).runAll()
-            result.putString("stream", "$count cloud restore safety tests passed\n")
+            checkNativePdfPages(targetContext)
+            result.putString("stream", "$count cloud restore safety tests and native PDF page rendering passed\n")
             finish(Activity.RESULT_OK, result)
         } catch (failure: Throwable) {
             result.putString("stream", "Cloud restore safety test failed: ${failure.stackTraceToString()}\n")
             finish(Activity.RESULT_CANCELED, result)
         }
     }
+}
+
+/** Runs on Android because the JVM runner does not provide Android's PDFium engine. */
+private fun checkNativePdfPages(context: Context) {
+    val pdf = android.graphics.pdf.PdfDocument()
+    val colors = listOf(android.graphics.Color.BLUE, android.graphics.Color.RED)
+    val bytes = ByteArrayOutputStream()
+    try {
+        colors.forEachIndexed { i, color ->
+            val page = pdf.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(100, 100, i + 1).create())
+            page.canvas.drawColor(color)
+            pdf.finishPage(page)
+        }
+        pdf.writeTo(bytes)
+    } finally { pdf.close() }
+    val file = File.createTempFile("test-pages", ".pdf", context.cacheDir)
+    try {
+        file.writeBytes(bytes.toByteArray())
+        val result = com.yiqiu.shirohaquiz.ui.screens.readImportedContent(context, android.net.Uri.fromFile(file), file.name)
+                as com.yiqiu.shirohaquiz.importer.assets.QuestionImportAssetExtractor.DecodeResult.Success
+        val pages = com.yiqiu.shirohaquiz.importer.parser.NativeImportPreview.read(result.content.text, file.name, images = result.content.images)
+        check(pages.result.questions.size == colors.size)
+        pages.result.questions.forEachIndexed { i, question ->
+            val image = question.images.single()
+            val bitmap = android.graphics.BitmapFactory.decodeFile(image.localPath)
+            check(bitmap.getPixel(100, 100) == colors[i])
+            bitmap.recycle()
+            File(image.localPath).delete()
+        }
+    } finally { file.delete() }
 }
 
 /** Each case uses isolated preferences and file roots, never the user's repository. */

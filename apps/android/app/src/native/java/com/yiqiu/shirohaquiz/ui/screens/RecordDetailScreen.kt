@@ -32,6 +32,7 @@ import com.yiqiu.shirohaquiz.state.StudyRecord
 import com.yiqiu.shirohaquiz.ui.components.ActionPillButton
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
 import com.yiqiu.shirohaquiz.ui.components.NoticeCard
+import com.yiqiu.shirohaquiz.importer.model.imagesAt
 import com.yiqiu.shirohaquiz.ui.components.QuestionImagesBlock
 import com.yiqiu.shirohaquiz.ui.components.ShirohaHeader
 import com.yiqiu.shirohaquiz.ui.components.StatusChip
@@ -248,7 +249,7 @@ private fun QuestionResultCard(
         )
         if (question.images.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            QuestionImagesBlock(question.images, maxPreviewHeight = 260.dp, showMeta = false)
+            QuestionImagesBlock(question.imagesAt("stem"), maxPreviewHeight = 260.dp, showMeta = false)
         }
         if (question.options.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
@@ -258,6 +259,7 @@ private fun QuestionResultCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium
                 )
+                QuestionImagesBlock(question.imagesAt("option:${option.key}"))
                 Spacer(Modifier.height(4.dp))
             }
         }
@@ -279,7 +281,7 @@ private fun QuestionResultCard(
         val shownUserBlankAnswers = result.userBlankAnswers.ifEmpty {
             if (structuredBlank) result.userAnswer else emptyList()
         }
-        Text(
+        MathText(
             text = if (structuredBlank) {
                 "你的答案：\n${MultiBlankSupport.userAnswerText(shownUserBlankAnswers)}"
             } else {
@@ -288,7 +290,7 @@ private fun QuestionResultCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(4.dp))
-        Text(
+        MathText(
             text = if (structuredBlank) {
                 "正确答案：\n${result.answerText.ifBlank { MultiBlankSupport.expectedAnswerText(question.blankAnswers) }}"
             } else {
@@ -296,6 +298,7 @@ private fun QuestionResultCard(
             },
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        QuestionImagesBlock(question.imagesAt("answer"))
         if (result.maxScore != null && result.earnedScore != null) {
             Spacer(Modifier.height(4.dp))
             Text(
@@ -305,12 +308,13 @@ private fun QuestionResultCard(
         }
         if (question.analysis.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = "解析：${question.analysis}",
+            MathText(
+                text = "解析：\n${question.analysis}",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium
             )
         }
+        QuestionImagesBlock(question.imagesAt("analysis"))
     }
 }
 

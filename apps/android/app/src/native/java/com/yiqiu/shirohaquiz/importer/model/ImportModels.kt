@@ -49,8 +49,21 @@ data class QuestionImage(
     val order: Int = 0,
     val width: Int? = null,
     val height: Int? = null,
-    val sizeBytes: Long = 0L
-)
+    val sizeBytes: Long = 0L,
+    val field: String = "stem",
+    val sourceLocation: String = ""
+) {
+    val fieldLabel get() = when (field) {
+        "stem" -> "题干"
+        "answer" -> "答案"
+        "analysis" -> "解析"
+        else -> if (field.startsWith("option:")) "选项 " + field.removePrefix("option:") else "待核对"
+    }
+}
+
+fun Question.imagesAt(field: String) = images.filter { it.field == field }.sortedBy { it.order }
+
+fun Question.imageFields() = listOf("stem") + options.map { "option:" + it.key } + listOf("answer", "analysis")
 
 enum class QuestionType {
     SINGLE,

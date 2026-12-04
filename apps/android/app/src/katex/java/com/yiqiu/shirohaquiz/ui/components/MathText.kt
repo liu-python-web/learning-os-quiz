@@ -21,6 +21,13 @@ internal fun MathText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip
 ) {
+    if (maxLines == Int.MAX_VALUE && text.length <= 32_000 &&
+        (text.contains("```") || text.contains('|') && text.contains("---"))) {
+        com.yiqiu.shirohaquiz.ui.screens.QuestionBlocks(text, modifier) { paragraph ->
+            MathRichText(paragraph, style = style, color = color, fontWeight = fontWeight)
+        }
+        return
+    }
     MathRichText(text, modifier = modifier, style = style, color = color,
         fontWeight = fontWeight, maxLines = maxLines, overflow = overflow)
 }

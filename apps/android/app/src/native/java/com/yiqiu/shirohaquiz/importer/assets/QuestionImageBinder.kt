@@ -12,17 +12,19 @@ object QuestionImageBinder {
     fun attach(result: ImportResult, images: List<QuestionImportAssetExtractor.ExtractedImportImage>): ImportResult {
         if (images.isEmpty()) return result
         val markerToImage = images.associate { (QuestionImageMarker.markerId(it.marker) ?: it.marker) to it.image }
+        val byQuestion = result.questions.map(::markersInQuestion)
+        val occurrences = byQuestion.flatten().groupingBy { it }.eachCount()
         val usedMarkers = mutableSetOf<String>()
-        val attached = result.questions.map { question ->
-            val markers = markersInQuestion(question)
+        val attached = result.questions.mapIndexed { i, question ->
+            val markers = byQuestion[i].filter { occurrences[it] == 1 }
             usedMarkers += markers
-            val questionImages = markers.mapNotNull { markerToImage[it] }
+            val questionImages = markers.mapNotNull { markerToImage[it] }.filter { it.field != "unassigned" }
             cleanQuestionMarkers(question).let { cleaned ->
                 if (questionImages.isEmpty()) cleaned else cleaned.copy(images = mergeImages(cleaned.images, questionImages))
             }
         }.toMutableList()
 
-        applyMaterialImageSharing(attached)
+        if (images.all { it.image.sourceLocation.isEmpty() }) applyMaterialImageSharing(attached)
 
         val boundCount = attached.sumOf { it.images.size }
         val uniqueBound = attached.flatMap { it.images }.map { it.localPath }.distinct().size
@@ -79,7 +81,7 @@ object QuestionImageBinder {
     }
 
     private fun mergeImages(existing: List<QuestionImage>, incoming: List<QuestionImage>): List<QuestionImage> {
-        return (existing + incoming).distinctBy { it.localPath }
+        return (existing + incoming).distinctBy { it.id }
     }
 
     private fun applyMaterialImageSharing(questions: MutableList<Question>) {

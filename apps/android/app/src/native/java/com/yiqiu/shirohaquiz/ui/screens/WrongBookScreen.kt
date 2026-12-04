@@ -59,6 +59,7 @@ import com.yiqiu.shirohaquiz.ui.components.EmptyStateIllustration
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
 import com.yiqiu.shirohaquiz.ui.components.IllustrationHeroCard
 import com.yiqiu.shirohaquiz.ui.components.NoticeCard
+import com.yiqiu.shirohaquiz.importer.model.imagesAt
 import com.yiqiu.shirohaquiz.ui.components.QuestionImagesBlock
 import com.yiqiu.shirohaquiz.ui.components.ShirohaDangerConfirmDialog
 import com.yiqiu.shirohaquiz.ui.components.ShirohaHeader
@@ -866,7 +867,7 @@ private fun WrongQuestionPreview(entry: WrongQuestionEntry) {
         if (entry.question.images.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             QuestionImagesBlock(
-                images = entry.question.images,
+                images = entry.question.imagesAt("stem"),
                 maxPreviewHeight = 260.dp,
                 showMeta = false
             )
@@ -879,6 +880,7 @@ private fun WrongQuestionPreview(entry: WrongQuestionEntry) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium
                 )
+                QuestionImagesBlock(entry.question.imagesAt("option:${option.key}"))
                 Spacer(Modifier.height(4.dp))
             }
         }
@@ -891,6 +893,9 @@ private fun WrongQuestionPreview(entry: WrongQuestionEntry) {
             },
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        QuestionImagesBlock(entry.question.imagesAt("answer"))
+        if (entry.question.analysis.isNotBlank()) MathText("解析：\n" + entry.question.analysis)
+        QuestionImagesBlock(entry.question.imagesAt("analysis"))
         Spacer(Modifier.height(4.dp))
         Text(
             text = "上次答案：${entry.lastAnswer.joinToString(" / ").ifBlank { "未作答" }}",

@@ -771,7 +771,10 @@ internal fun ImportScreen(
     pendingSave?.let { request ->
         AlertDialog(onDismissRequest = { pendingSave = null },
             title = { Text("确认保存题库") },
-            text = { Text("将 ${request.preview.questions.size} 题${if (request.targetId == null) "保存至新题库" else "追加至"}「${request.name}」。") },
+            text = {
+                val unbound = reviewImages(request.preview.questions, importedImages).count { it.questionId == null }
+                val excluded = if (unbound == 0) "" else " 另有 ${unbound} 张待指定图片，本次确认将跳过它们。"
+                Text("将 ${request.preview.questions.size} 题${if (request.targetId == null) "保存至新题库" else "追加至"}「${request.name}」。$excluded") },
             confirmButton = { TextButton(onClick = {
                 pendingSave = null
                 runCatching { request.confirm(context) }.onSuccess {
@@ -1085,7 +1088,7 @@ internal fun ImportScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "支持 docx / txt / json / xlsx / csv",
+                            text = "DOCX、XLSX、TXT、CSV、JSON、题库 ZIP、PDF、页图 PNG/JPEG/WebP",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1354,6 +1357,8 @@ internal fun ImportScreen(
 
             importResult?.let { result ->
                 val displayResult = result.copy(questions = editableQuestions)
+                val imageEntries = remember(editableQuestions, importedImages) { reviewImages(editableQuestions, importedImages) }
+                ImportImageReview(editableQuestions, imageEntries) { next -> syncEditableQuestions(next) }
                 NativeImportSummary(
                     result = displayResult,
                     aiSuggestions = aiReviewSuggestions,
@@ -4343,7 +4348,7 @@ private fun String.withImportWarningQuestionId(questionId: String): String {
 private fun isReplaceableLocalImportWarning(warning: ImportWarning): Boolean {
     val message = displayImportWarningMessage(warning.message)
     return message in replaceableLocalImportWarningMessages ||
-        message in setOf("选项有空值或重复键", "图片引用在本机不可读，请核对原图或使用完整备份 ZIP", "解析含不可逆替换字符，请重新导出") ||
+        message in setOf("图片所属字段无效，请核对题目与选项", "选项有空值或重复键", "图片引用在本机不可读，请核对原图或使用完整备份 ZIP", "解析含不可逆替换字符，请重新导出") ||
         message.startsWith("同一分区/题型内题号重复") ||
         isMultiBlankLocalWarning(message)
 }
@@ -5009,13 +5014,17 @@ internal fun readImportedContent(
     uri: Uri,
     fileName: String
 ): QuestionImportAssetExtractor.DecodeResult {
-    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+    val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+        com.yiqiu.shirohaquiz.util.SafeZipReader.readEntryBytes(stream, java.util.zip.ZipEntry("source"), IMPORT_FILE_BLOCK_BYTES)
+    }
         ?: return QuestionImportAssetExtractor.DecodeResult.Failure("文件无法读取，请确认文件仍可访问。")
     return QuestionImportAssetExtractor.decodeDetailed(context, bytes, fileName)
 }
 
 private fun readImportedText(context: Context, uri: Uri, fileName: String): TextImportDecoder.DecodeResult {
-    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+    val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+        com.yiqiu.shirohaquiz.util.SafeZipReader.readEntryBytes(stream, java.util.zip.ZipEntry("source"), IMPORT_FILE_BLOCK_BYTES)
+    }
         ?: return TextImportDecoder.DecodeResult.Failure("文件无法读取，请确认文件仍可访问。")
     return TextImportDecoder.decodeDetailed(bytes, fileName)
 }

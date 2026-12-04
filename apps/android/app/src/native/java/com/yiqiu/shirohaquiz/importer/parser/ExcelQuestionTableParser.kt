@@ -418,6 +418,22 @@ object ExcelQuestionTableParser {
             .replace("ｇ", "g")
     }
 
+    internal fun imageStemColumn(cells: List<String>, previous: List<String>): Int? {
+        val header = buildHeaderMapping(cells, 0) ?: return null
+        val old = buildHeaderMapping(previous, 0)
+        return header.stemColumn.takeIf { header.conflicts.isEmpty() && (old == null || isRepeatedHeaderRow(cells, old)) }
+    }
+
+    internal fun imageField(header: String): String? {
+        val name = normalizeHeader(header)
+        return when (name) {
+            in stemHeaders -> "stem"
+            in analysisHeaders -> "analysis"
+            in answerHeaders -> "answer"
+            else -> optionColumnKey(name)?.let { "option:$it" }
+        }
+    }
+
     private fun optionColumnKey(normalizedHeader: String): String? {
         if (normalizedHeader.length > 8) return null
         val direct = Regex("""^(?:选项)?([a-h])(?:选项|项)?$""").find(normalizedHeader)
