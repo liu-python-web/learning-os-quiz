@@ -897,6 +897,90 @@ object QuizRepository {
         return true
     }
 
+    internal fun decodeQuestionRevisions(bytes: ByteArray): List<QuestionRevision> {
+        val root = try {
+            strictBackupJson(bytes, QUESTION_REVISION_MAX_BYTES)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("修订必须是有效 UTF-8 JSON，大小不超过 2 MiB。")
+        }
+        return parseQuestionRevisions(root)
+    }
+
+    // Preview and commit run on the owning UI thread, like full restore.
+    internal fun previewQuestionRevisions(changes: List<QuestionRevision>): RevisionPreview {
+        val targetBanks = banks.groupBy { it.id }
+        val questionsByBankId = mutableMapOf<String, Map<String, List<Question>>>()
+        val rows = changes.map { change ->
+            val bank = targetBanks[change.bankId]?.singleOrNull()
+            val question = bank?.let {
+                val indexed = questionsByBankId.getOrPut(it.id) { it.questions.groupBy(Question::id) }
+                indexed[change.questionId]?.singleOrNull()
+            }
+            if (bank == null || question == null) {
+                RevisionRow(change, bank?.name.orEmpty(), "", emptyMap(), "找不到唯一题库与题目，请核对 ID。")
+            } else {
+                val current = change.fields.keys.associateWith { it.read(question) }
+                val conflict = when {
+                    current.any { (field, value) -> value != change.expected[field] && value != change.fields[field] } ->
+                        "本机文本与修订基线不同。"
+                    current == change.fields -> null
+                    else -> {
+                        val revised = change.replaceIn(question)
+                        val reloaded = parseQuestion(questionToJson(revised))
+                        when {
+                            change.fields.values.any { it.contains("data:image/", ignoreCase = true) } ->
+                                "修订文本不能包含内嵌图像数据。"
+                            change.fields.any { (field, value) -> field.read(reloaded) != value } ->
+                                "修订文本按现有题库规则回读时会改写，请核对换行或内嵌答案标记。"
+                            else -> null
+                        }
+                    }
+                }
+                RevisionRow(change, bank.name, question.number, current, conflict)
+            }
+        }
+        return RevisionPreview(rows)
+    }
+
+    internal fun applyQuestionRevisions(context: Context, reviewed: RevisionPreview): RevisionPreview {
+        require(reviewed.conflicts == 0) { "修订预览存在冲突，未写入任何题目。" }
+        val latest = previewQuestionRevisions(reviewed.rows.map { it.change })
+        require(latest.conflicts == 0) { "确认时发现题目冲突，整份修订未写入。" }
+        require(latest.rows.zip(reviewed.rows).all { (now, before) ->
+            now.pendingFields.all { it in before.pendingFields }
+        }) { "预览后已有字段被改回旧值，请重新选择修订并核对。" }
+        if (latest.pending == 0) return latest
+        val byBank = latest.rows.filter { it.pendingFields.isNotEmpty() }
+            .groupBy { it.change.bankId }
+            .mapValues { (_, rows) -> rows.associateBy { it.change.questionId } }
+        val updated = banks.map { bank ->
+            val revisions = byBank[bank.id] ?: return@map bank
+            bank.copy(questions = bank.questions.map { question ->
+                revisions[question.id]?.change?.replaceIn(question) ?: question
+            })
+        }
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val original = prefs.getString(KEY_BANKS, null)
+        val updatedJson = banksToJson(updated)
+        fun writeBanks(json: String?): Boolean {
+            val editor = prefs.edit()
+            editor.putString(KEY_BANKS, json)
+            return editor.commit()
+        }
+        try {
+            check(writeBanks(updatedJson)) { "修订写入失败" }
+            Snapshot.withMutableSnapshot {
+                updated.forEachIndexed { index, bank -> if (banks[index] !== bank) banks[index] = bank }
+            }
+        } catch (failure: Exception) {
+            // A failed commit can still update the platform's in-memory preferences cache.
+            val restored = runCatching { writeBanks(original) }.getOrDefault(false)
+            DiagnosticReport.record(DiagnosticEvent.LOCAL_DATA_WRITE_FAILED, failure = failure)
+            error(if (restored) "修订保存失败，原题库未更改。" else "本地存储写入失败，请重启后核对题库。")
+        }
+        return latest
+    }
+
     fun replaceBankQuestions(context: Context, bankId: String, questions: List<Question>): Boolean {
         appContext = context.applicationContext
         val bankIndex = banks.indexOfFirst { it.id == bankId }

@@ -15,6 +15,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.core.app.ActivityOptionsCompat
 import com.yiqiu.shirohaquiz.state.QuizRepository
+import com.yiqiu.shirohaquiz.state.replaceRevision
+import com.yiqiu.shirohaquiz.state.revisionFile
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -153,6 +155,43 @@ class NativeImportScreenTest {
             QuizRepository.submitExam()
             assertEquals(false, QuizRepository.studyRecords.first().questionResults.single().correct)
         }
+    }
+
+    @Test fun revisionPickerCancelKeepsQuestion() = checkRevisionPicker(apply = false)
+
+    @Test fun revisionPickerWritesOnlyAfterConfirmation() = checkRevisionPicker(apply = true)
+
+    private fun checkRevisionPicker(apply: Boolean) {
+        val context: Context = RuntimeEnvironment.getApplication()
+        QuizRepository.resetForTesting()
+        QuizRepository.init(context)
+        val input = com.yiqiu.shirohaquiz.importer.parser.NativeImportPreview.read(
+            """[{"id":"q-ui","type":"judge","question":"需要确认的原文。","answer":["A"],"analysis":"旧解析。"}]""",
+            "sample.json"
+        ).result
+        ReviewedImport("修订样例", "", null, input).confirm(context)
+        val bank = QuizRepository.banks.last()
+        val original = bank.questions.single()
+        val source = File(context.cacheDir, "revision.json").apply {
+            writeBytes(revisionFile(replaceRevision(bank.id, original.id,
+                mapOf("question" to original.question, "analysis" to original.analysis),
+                mapOf("question" to "经复核的题干。", "analysis" to "经复核的解析。"))))
+        }
+        val actions = mutableListOf<String>()
+        val owner = picker(context, source, source, actions)
+        ui.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) { DataManagementScreen({}, {}) }
+        }
+        ui.onNodeWithText("导入修订").performSemanticsAction(SemanticsActions.OnClick)
+        ui.waitUntil(10000) { ui.onAllNodesWithText("确认应用修订").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("待更新 1 题 · 已是目标 0 题 · 冲突 0 题").assertExists()
+        assertEquals(original, QuizRepository.banks.last().questions.single())
+        assertEquals(listOf(Intent.ACTION_OPEN_DOCUMENT), actions)
+        ui.onNodeWithText(if (apply) "确认应用修订" else "取消").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(
+            if (apply) original.copy(question = "经复核的题干。", analysis = "经复核的解析。") else original,
+            QuizRepository.banks.last().questions.single()
+        )
     }
 
     @Test fun fullBackupPickerCancelPreservesCurrentBanks() = checkFullBackupPicker(restore = false)

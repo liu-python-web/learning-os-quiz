@@ -346,6 +346,8 @@ fun DataManagementScreen(
                 Text(if (restoreBusy) "正在检查完整备份…" else "从本地完整备份恢复")
             }
 
+            QuestionRevisionImport { statusText = it }
+
             statusText?.let { message ->
                 Spacer(Modifier.height(10.dp))
                 NoticeCard(text = message, warning = message.contains("失败") || message.contains("清除"))

@@ -138,7 +138,10 @@ android {
 androidComponents {
     onVariants(selector().withFlavor("variant" to "native").withBuildType("debug")) { variant ->
         variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug")
-        variant.outputs.forEach { it.versionName.set("$nativeVersionName-debug") }
+        variant.outputs.forEach {
+            it.versionName.set("$nativeVersionName-roundtrip-debug")
+            it.versionCode.set(5)
+        }
     }
 
     if (latexComparison != null) {
