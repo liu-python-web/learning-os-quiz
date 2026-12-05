@@ -2,6 +2,7 @@ package com.yiqiu.shirohaquiz.ai
 
 import com.yiqiu.shirohaquiz.diagnostics.DiagnosticEvent
 import com.yiqiu.shirohaquiz.diagnostics.DiagnosticReport
+import com.yiqiu.shirohaquiz.importer.assets.QuestionImageMarker
 import com.yiqiu.shirohaquiz.importer.model.MultiBlankSupport
 import com.yiqiu.shirohaquiz.importer.model.Option
 import com.yiqiu.shirohaquiz.importer.model.Question
@@ -11,7 +12,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
-import java.net.SocketTimeoutException
+import java.io.InterruptedIOException
 import java.net.UnknownHostException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -161,13 +162,13 @@ object ShirohaAiClient {
             userPayload = JSONObject()
                 .put("task", "single_question_analysis")
                 .put("outputFormat", singleQuestionAnalysisOutputContract())
-                .put("question", questionsToJson(listOf(question)).optJSONObject(0))
-                .put("userAnswer", JSONArray().also { array -> userAnswer.forEach { array.put(it) } })
+                .put("question", singleQuestionJson(question, includeReference = true))
+                .put("userAnswer", JSONArray().also { array -> userAnswer.forEach { array.put(singleQuestionText(it)) } })
                 .put("note", "AI 结果只用于练习复盘参考，不会自动修改题库答案或解析。")
                 .toString(),
             timeoutSeconds = timeoutSeconds.coerceIn(15, 180)
         )
-        return parseSingleQuestionAnalysis(content, question.id)
+        return parseSingleQuestionAnalysis(content, question.id).copy(questionId = question.id)
     }
 
     fun followUpSingleQuestion(
@@ -176,58 +177,77 @@ object ShirohaAiClient {
         modelName: String,
         question: Question,
         userAnswer: List<String> = emptyList(),
-        initialAnalysis: AiSingleQuestionAnalysis,
-        currentAnalysisDraft: String,
+        initialAnalysis: AiSingleQuestionAnalysis? = null,
+        currentAnalysisDraft: String = "",
         conversation: List<AiSingleQuestionConversationMessage>,
         followUp: String,
+        hintOnly: Boolean = false,
         timeoutSeconds: Int = DEFAULT_AI_TIMEOUT_SECONDS
     ): AiSingleQuestionFollowUpResult {
         validateConfig(apiBaseUrl, apiKey, modelName)
-        val normalizedFollowUp = followUp.trim()
+        val normalizedFollowUp = singleQuestionText(followUp)
         checkAiInput(normalizedFollowUp.isNotBlank()) { "追问内容不能为空。" }
-        val history = JSONArray().also { array ->
-            conversation.forEach { message ->
-                val normalizedRole = when (message.role.trim().lowercase()) {
-                    "assistant" -> "assistant"
-                    else -> "user"
-                }
-                val content = message.content.trim()
-                if (content.isNotBlank()) {
-                    array.put(
-                        JSONObject()
-                            .put("role", normalizedRole)
-                            .put("content", content)
-                    )
-                }
+        val history = JSONArray()
+        conversation.takeLast(12).forEach { message ->
+            val role = if (message.role == "assistant") "assistant" else "user"
+            val content = singleQuestionText(message.content)
+            if (content.isNotBlank()) history.put(JSONObject().put("role", role).put("content", content))
+        }
+        val payload = JSONObject()
+            .put("task", if (hintOnly) "single_question_hint" else "follow_up_single_question")
+            .put("question", singleQuestionJson(question, includeReference = !hintOnly))
+            .put("conversation", history)
+            .put("followUp", normalizedFollowUp)
+        if (!hintOnly) {
+            payload.put("outputFormat", singleQuestionFollowUpOutputContract())
+                .put("userAnswer", JSONArray(userAnswer.map(::singleQuestionText)))
+                .put("currentAnalysisDraft", singleQuestionText(currentAnalysisDraft))
+            if (initialAnalysis != null) {
+                payload.put("initialAnalysis", JSONObject()
+                    .put("suggestedAnswer", singleQuestionText(initialAnalysis.suggestedAnswer))
+                    .put("analysis", singleQuestionText(initialAnalysis.analysis)))
             }
         }
-        val initialAnalysisJson = JSONObject()
-            .put("questionId", initialAnalysis.questionId)
-            .put("suggestedAnswer", initialAnalysis.suggestedAnswer)
-            .put("matchesLocalAnswer", initialAnalysis.matchesLocalAnswer)
-            .put("analysis", initialAnalysis.analysis)
-            .put("confidence", initialAnalysis.confidence)
-            .put("needsReview", initialAnalysis.needsReview)
-            .put("warning", initialAnalysis.warning)
         val content = requestChatCompletion(
             apiBaseUrl = apiBaseUrl,
             apiKey = apiKey,
             modelName = modelName,
-            systemPrompt = AiPrompts.AI_SINGLE_QUESTION_FOLLOW_UP_SYSTEM_PROMPT,
-            userPayload = JSONObject()
-                .put("task", "follow_up_single_question")
-                .put("outputFormat", singleQuestionFollowUpOutputContract())
-                .put("question", questionsToJson(listOf(question)).optJSONObject(0))
-                .put("userAnswer", JSONArray().also { array -> userAnswer.forEach { array.put(it) } })
-                .put("initialAnalysis", initialAnalysisJson)
-                .put("currentAnalysisDraft", currentAnalysisDraft.trim())
-                .put("conversation", history)
-                .put("followUp", normalizedFollowUp)
-                .put("note", "reply 用于继续对话；revisedAnalysis 必须是可独立保存到题库的完整解析。")
-                .toString(),
+            systemPrompt = if (hintOnly) AiPrompts.AI_SINGLE_QUESTION_HINT_SYSTEM_PROMPT else AiPrompts.AI_SINGLE_QUESTION_FOLLOW_UP_SYSTEM_PROMPT,
+            userPayload = payload.toString(),
             timeoutSeconds = timeoutSeconds.coerceIn(15, 180)
         )
-        return parseSingleQuestionFollowUp(content, currentAnalysisDraft)
+        val result = parseSingleQuestionFollowUp(content, if (hintOnly) "" else currentAnalysisDraft)
+        return if (hintOnly) result.copy(revisedAnalysis = "") else result
+    }
+
+    private val inlineQuestionImage = Regex(
+        """!\[[^\]\r\n]*]\([^\r\n]*?\)|!\[[^\]\r\n]*]\[[^\]\r\n]*]|<img\b[^>]*>|data:image/[^\s"'<>)]*""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun singleQuestionText(text: String): String =
+        inlineQuestionImage.replace(QuestionImageMarker.removeAll(text), "［题图已略］")
+
+    private fun singleQuestionJson(question: Question, includeReference: Boolean): JSONObject {
+        val textFields = listOf(question.question) + question.options.map { it.text } +
+            if (includeReference) listOf(question.analysis) + question.answer else emptyList()
+        val hasUnsentImages = question.images.isNotEmpty() ||
+            textFields.any { inlineQuestionImage.containsMatchIn(it) || QuestionImageMarker.contains(it) }
+        val options = JSONArray(question.options.map { option ->
+            JSONObject().put("key", option.key).put("text", singleQuestionText(option.text))
+        })
+        val body = JSONObject()
+            .put("questionId", "current")
+            .put("type", question.type.name.lowercase())
+            .put("question", singleQuestionText(question.question))
+            .put("options", options)
+            .put("hasUnsentImages", hasUnsentImages)
+        if (includeReference) {
+            body.put("answer", JSONArray(question.answer.map(::singleQuestionText)))
+                .put("blankAnswers", JSONArray(question.blankAnswers.map { JSONArray(it.map(::singleQuestionText)) }))
+                .put("analysis", singleQuestionText(question.analysis))
+        }
+        return body
     }
 
     fun refactorQuestions(
@@ -375,7 +395,7 @@ object ShirohaAiClient {
                 throw IllegalStateException("AI 接口返回内容为空，请检查模型是否支持 chat/completions。")
             }
             content
-        } catch (error: SocketTimeoutException) {
+        } catch (error: InterruptedIOException) {
             DiagnosticReport.record(DiagnosticEvent.AI_TIMEOUT, failure = error)
             throw IllegalStateException("AI 请求超时，请检查网络或适当调大超时秒数。", error)
         } catch (error: UnknownHostException) {

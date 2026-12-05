@@ -1,5 +1,7 @@
 package com.yiqiu.shirohaquiz.ui.screens
 
+import android.content.Context
+import android.net.ConnectivityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
@@ -130,6 +132,7 @@ import com.yiqiu.shirohaquiz.ui.components.MathText
 import com.yiqiu.shirohaquiz.ui.text.LatexDisplayFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -147,7 +150,7 @@ fun PracticeScreen(
     val practiceScopeSummary = QuizRepository.currentPracticeScopeSummary()
     val autoNextScope = rememberCoroutineScope()
     val singleQuestionAiSessions = remember(QuizRepository.practiceOptionShuffleSeed) {
-        mutableStateMapOf<String, SingleQuestionAiSessionState>()
+        mutableStateMapOf<Pair<String, Boolean>, SingleQuestionAiSessionState>()
     }
     val missingAnswerAiReferences = remember(QuizRepository.practiceOptionShuffleSeed) {
         mutableStateMapOf<String, MissingAnswerAiReferenceState>()
@@ -911,21 +914,22 @@ fun PracticeScreen(
         val isPracticeComplete = !isReciteMode &&
             practiceQuestions.isNotEmpty() &&
             if (isBatchPractice) QuizRepository.isAllPracticeBatchGroupsSubmitted() else QuizRepository.practiceAnsweredCount() >= practiceQuestions.size
-        val canShowSingleQuestionAiAnalysis = question.type != QuestionType.CLOZE && QuizRepository.aiSingleQuestionAnalysisEnabled && (isReciteMode || effectiveResult != null)
-        val singleQuestionAiSession = singleQuestionAiSessions[currentSessionKey] ?: SingleQuestionAiSessionState()
-        var showSingleQuestionAiReanalyzeConfirm by remember(currentSessionKey) { mutableStateOf(false) }
-        var showSingleQuestionAiSaveConfirm by remember(currentSessionKey) { mutableStateOf(false) }
+        val canShowSingleQuestionAiAnalysis = question.type != QuestionType.CLOZE && QuizRepository.aiSingleQuestionAnalysisEnabled
+        val hintOnly = !isReciteMode && effectiveResult == null
+        val aiSessionKey = currentSessionKey to hintOnly
+        val singleQuestionAiSession = singleQuestionAiSessions[aiSessionKey] ?: SingleQuestionAiSessionState()
+        var showSingleQuestionAiReanalyzeConfirm by remember(aiSessionKey) { mutableStateOf(false) }
+        var showSingleQuestionAiSaveConfirm by remember(aiSessionKey) { mutableStateOf(false) }
         val updateSingleQuestionAiSession: ((SingleQuestionAiSessionState) -> SingleQuestionAiSessionState) -> Unit = { transform ->
-            val currentState = singleQuestionAiSessions[currentSessionKey] ?: SingleQuestionAiSessionState()
-            singleQuestionAiSessions[currentSessionKey] = transform(currentState)
+            val currentState = singleQuestionAiSessions[aiSessionKey] ?: SingleQuestionAiSessionState()
+            singleQuestionAiSessions[aiSessionKey] = transform(currentState)
         }
         val runSingleQuestionAiAnalysis: () -> Unit = {
-            val currentAiState = singleQuestionAiSessions[currentSessionKey] ?: SingleQuestionAiSessionState()
-            if (!QuizRepository.isAiConfigured()) {
-                updateSingleQuestionAiSession { state ->
-                    state.copy(error = "请先在 我的 → AI 设置 中填写 API 地址、API Key 和模型名称。")
-                }
-            } else if (currentAiState.loadingAction == null) {
+            val currentAiState = singleQuestionAiSessions[aiSessionKey] ?: SingleQuestionAiSessionState()
+            val availabilityError = singleQuestionAiAvailabilityError(context)
+            if (availabilityError != null) {
+                updateSingleQuestionAiSession { state -> state.copy(error = availabilityError) }
+            } else if (!hintOnly && currentAiState.loadingAction == null) {
                 updateSingleQuestionAiSession { state ->
                     state.copy(
                         loadingAction = SingleQuestionAiLoadingAction.ANALYZE,
@@ -949,6 +953,7 @@ fun PracticeScreen(
                             )
                         }
                     }
+                    ensureActive()
                     result.onSuccess { analysis ->
                         updateSingleQuestionAiSession { state ->
                             state.copy(
@@ -966,98 +971,88 @@ fun PracticeScreen(
                         updateSingleQuestionAiSession { state ->
                             state.copy(
                                 loadingAction = null,
-                                error = "AI补解析失败：${error.message ?: "请检查接口配置或网络。"}"
+                                error = singleQuestionAiRequestError(error)
                             )
                         }
                     }
                 }
             }
         }
-        val sendSingleQuestionAiFollowUp: () -> Unit = {
-            val currentAiState = singleQuestionAiSessions[currentSessionKey] ?: SingleQuestionAiSessionState()
+        val sendSingleQuestionAiFollowUp: () -> Unit = send@{
+            val currentAiState = singleQuestionAiSessions[aiSessionKey] ?: SingleQuestionAiSessionState()
+            if (currentAiState.loadingAction != null) return@send
             val followUp = currentAiState.followUpText.trim()
-            val currentAnalysis = currentAiState.analysis
-            val initialAnalysis = currentAiState.initialAnalysis ?: currentAnalysis
-            when {
-                currentAnalysis == null || initialAnalysis == null -> {
-                    updateSingleQuestionAiSession { state -> state.copy(error = "请先生成本题的 AI 解析。") }
+            val availabilityError = singleQuestionAiAvailabilityError(context)
+            if (availabilityError != null || followUp.isBlank()) {
+                updateSingleQuestionAiSession { state ->
+                    state.copy(error = availabilityError ?: "请输入想问的问题。")
                 }
-                followUp.isBlank() -> {
-                    updateSingleQuestionAiSession { state -> state.copy(error = "请输入追问内容。") }
-                }
-                !QuizRepository.isAiConfigured() -> {
-                    updateSingleQuestionAiSession { state ->
-                        state.copy(error = "请先在 我的 → AI 设置 中填写 API 地址、API Key 和模型名称。")
+                return@send
+            }
+            updateSingleQuestionAiSession { state ->
+                state.copy(loadingAction = SingleQuestionAiLoadingAction.FOLLOW_UP, error = null, saveNotice = null)
+            }
+            val aiQuestion = practiceQuestionForDisplay(question, displayOptions)
+            val aiUserAnswer = practiceAnswersForDisplay(effectiveResult?.userAnswer.orEmpty(), displayAnswerMap)
+            val conversation = currentAiState.messages.map { message ->
+                AiSingleQuestionConversationMessage(if (message.isUser) "user" else "assistant", message.content)
+            }
+            autoNextScope.launch {
+                val result = runCatching {
+                    withContext(Dispatchers.IO) {
+                        ShirohaAiClient.followUpSingleQuestion(
+                            apiBaseUrl = QuizRepository.aiApiBaseUrl,
+                            apiKey = QuizRepository.aiApiKey,
+                            modelName = QuizRepository.aiModelName,
+                            question = aiQuestion,
+                            userAnswer = aiUserAnswer,
+                            initialAnalysis = currentAiState.initialAnalysis,
+                            currentAnalysisDraft = currentAiState.analysis?.analysis.orEmpty(),
+                            conversation = conversation,
+                            followUp = followUp,
+                            hintOnly = hintOnly,
+                            timeoutSeconds = QuizRepository.aiTimeoutSeconds
+                        )
                     }
                 }
-                currentAiState.loadingAction == null -> {
+                ensureActive()
+                result.onSuccess { followUpResult ->
                     updateSingleQuestionAiSession { state ->
+                        val activeAnalysis = state.analysis
+                        val draft = if (hintOnly || followUpResult.revisedAnalysis.isBlank()) {
+                            activeAnalysis
+                        } else {
+                            AiSingleQuestionAnalysis(
+                                questionId = question.id,
+                                suggestedAnswer = activeAnalysis?.suggestedAnswer.orEmpty(),
+                                matchesLocalAnswer = activeAnalysis?.matchesLocalAnswer,
+                                analysis = followUpResult.revisedAnalysis,
+                                confidence = followUpResult.confidence,
+                                needsReview = activeAnalysis?.needsReview != false || followUpResult.needsReview,
+                                warning = mergeAiWarnings(activeAnalysis?.warning.orEmpty(), followUpResult.warning)
+                            )
+                        }
                         state.copy(
-                            loadingAction = SingleQuestionAiLoadingAction.FOLLOW_UP,
+                            analysis = draft,
+                            messages = (state.messages + listOf(
+                                SingleQuestionAiChatMessage(isUser = true, content = followUp),
+                                SingleQuestionAiChatMessage(isUser = false, content = followUpResult.reply)
+                            )).takeLast(12),
+                            followUpText = "",
+                            loadingAction = null,
                             error = null,
                             saveNotice = null
                         )
                     }
-                    autoNextScope.launch {
-                        val requestUserAnswer = effectiveResult?.userAnswer ?: displayedSelection
-                        val aiQuestion = practiceQuestionForDisplay(question, displayOptions)
-                        val aiUserAnswer = practiceAnswersForDisplay(requestUserAnswer, displayAnswerMap)
-                        val conversation = currentAiState.messages.map { message ->
-                            AiSingleQuestionConversationMessage(
-                                role = if (message.isUser) "user" else "assistant",
-                                content = message.content
-                            )
-                        }
-                        val result = runCatching {
-                            withContext(Dispatchers.IO) {
-                                ShirohaAiClient.followUpSingleQuestion(
-                                    apiBaseUrl = QuizRepository.aiApiBaseUrl,
-                                    apiKey = QuizRepository.aiApiKey,
-                                    modelName = QuizRepository.aiModelName,
-                                    question = aiQuestion,
-                                    userAnswer = aiUserAnswer,
-                                    initialAnalysis = initialAnalysis,
-                                    currentAnalysisDraft = currentAnalysis.analysis,
-                                    conversation = conversation,
-                                    followUp = followUp,
-                                    timeoutSeconds = QuizRepository.aiTimeoutSeconds
-                                )
-                            }
-                        }
-                        result.onSuccess { followUpResult ->
-                            updateSingleQuestionAiSession { state ->
-                                val activeAnalysis = state.analysis ?: currentAnalysis
-                                state.copy(
-                                    analysis = activeAnalysis.copy(
-                                        analysis = followUpResult.revisedAnalysis,
-                                        confidence = followUpResult.confidence,
-                                        needsReview = activeAnalysis.needsReview || followUpResult.needsReview,
-                                        warning = mergeAiWarnings(activeAnalysis.warning, followUpResult.warning)
-                                    ),
-                                    messages = state.messages + listOf(
-                                        SingleQuestionAiChatMessage(isUser = true, content = followUp),
-                                        SingleQuestionAiChatMessage(isUser = false, content = followUpResult.reply)
-                                    ),
-                                    followUpText = "",
-                                    loadingAction = null,
-                                    error = null,
-                                    saveNotice = null
-                                )
-                            }
-                        }.onFailure { error ->
-                            updateSingleQuestionAiSession { state ->
-                                state.copy(
-                                    loadingAction = null,
-                                    error = "追问失败：${error.message ?: "请检查接口配置或网络。"}"
-                                )
-                            }
-                        }
+                }.onFailure { error ->
+                    updateSingleQuestionAiSession { state ->
+                        state.copy(loadingAction = null, error = singleQuestionAiRequestError(error))
                     }
                 }
             }
         }
         val saveSingleQuestionAiAnalysis: () -> Unit = {
-            val currentAiState = singleQuestionAiSessions[currentSessionKey] ?: SingleQuestionAiSessionState()
+            val currentAiState = singleQuestionAiSessions[aiSessionKey] ?: SingleQuestionAiSessionState()
             val analysisDraft = currentAiState.analysis?.analysis.orEmpty().trim()
             val analysisForStorage = practiceAnalysisForStorage(analysisDraft, displayOptions).trim()
             if (analysisDraft.isBlank()) {
@@ -1547,44 +1542,46 @@ fun PracticeScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 QuestionImagesBlock(question.imagesAt("analysis"))
-                if (canShowSingleQuestionAiAnalysis) {
-                    Spacer(Modifier.height(14.dp))
-                    SingleQuestionAiAnalysisPanel(
-                        session = singleQuestionAiSession,
-                        currentBankAnalysis = practiceAnalysisForDisplay(question.analysis, displayOptions),
-                        onAnalyze = {
-                            if (singleQuestionAiSession.analysis != null || singleQuestionAiSession.messages.isNotEmpty()) {
-                                showSingleQuestionAiReanalyzeConfirm = true
-                            } else {
-                                runSingleQuestionAiAnalysis()
-                            }
-                        },
-                        onToggleFollowUp = {
-                            updateSingleQuestionAiSession { state ->
-                                state.copy(
-                                    followUpExpanded = !state.followUpExpanded,
-                                    error = null,
-                                    saveNotice = null
-                                )
-                            }
-                        },
-                        onFollowUpTextChange = { value ->
-                            updateSingleQuestionAiSession { state -> state.copy(followUpText = value, error = null) }
-                        },
-                        onSendFollowUp = sendSingleQuestionAiFollowUp,
-                        onSave = {
-                            val aiAnalysis = singleQuestionAiSession.analysis
-                            val requiresConfirmation = question.analysis.isNotBlank() ||
-                                aiAnalysis?.matchesLocalAnswer == false ||
-                                aiAnalysis?.needsReview == true
-                            if (requiresConfirmation) {
-                                showSingleQuestionAiSaveConfirm = true
-                            } else {
-                                saveSingleQuestionAiAnalysis()
-                            }
+            }
+            if (canShowSingleQuestionAiAnalysis) {
+                Spacer(Modifier.height(14.dp))
+                SingleQuestionAiAnalysisPanel(
+                    session = singleQuestionAiSession,
+                    hintOnly = hintOnly,
+                    hasImages = question.images.isNotEmpty(),
+                    currentBankAnalysis = practiceAnalysisForDisplay(question.analysis, displayOptions),
+                    onAnalyze = {
+                        if (singleQuestionAiSession.analysis != null || singleQuestionAiSession.messages.isNotEmpty()) {
+                            showSingleQuestionAiReanalyzeConfirm = true
+                        } else {
+                            runSingleQuestionAiAnalysis()
                         }
-                    )
-                }
+                    },
+                    onToggleFollowUp = {
+                        updateSingleQuestionAiSession { state ->
+                            state.copy(
+                                followUpExpanded = !state.followUpExpanded,
+                                error = null,
+                                saveNotice = null
+                            )
+                        }
+                    },
+                    onFollowUpTextChange = { value ->
+                        updateSingleQuestionAiSession { state -> state.copy(followUpText = value.take(800), error = null) }
+                    },
+                    onSendFollowUp = sendSingleQuestionAiFollowUp,
+                    onSave = {
+                        val aiAnalysis = singleQuestionAiSession.analysis
+                        val requiresConfirmation = question.analysis.isNotBlank() ||
+                            aiAnalysis?.matchesLocalAnswer == false ||
+                            aiAnalysis?.needsReview == true
+                        if (requiresConfirmation) {
+                            showSingleQuestionAiSaveConfirm = true
+                        } else {
+                            saveSingleQuestionAiAnalysis()
+                        }
+                    }
+                )
             }
 
             if (showSingleQuestionAiReanalyzeConfirm) {
@@ -3603,9 +3600,26 @@ private data class SingleQuestionAiSessionState(
     val saveNotice: String? = null
 )
 
+private fun singleQuestionAiAvailabilityError(context: Context): String? {
+    if (!QuizRepository.aiSingleQuestionAnalysisEnabled) return "请先在「我的 → AI 设置」启用题目页 AI 分析。"
+    if (!QuizRepository.isAiConfigured()) return "请先在「我的 → AI 设置」填写接口地址、模型和所需的 API Key。"
+    val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    if (connectivity?.activeNetwork == null) return "当前离线，可继续答题。联网后再问 AI。"
+    return null
+}
+
+private fun singleQuestionAiRequestError(error: Throwable): String =
+    if (error.cause is java.io.InterruptedIOException || error is java.io.InterruptedIOException) {
+        "AI 请求超时，可继续答题或稍后重试。"
+    } else {
+        "AI 请求失败，请检查网络、接口地址或模型设置。"
+    }
+
 @Composable
 private fun SingleQuestionAiAnalysisPanel(
     session: SingleQuestionAiSessionState,
+    hintOnly: Boolean,
+    hasImages: Boolean,
     currentBankAnalysis: String,
     onAnalyze: () -> Unit,
     onToggleFollowUp: () -> Unit,
@@ -3622,43 +3636,56 @@ private fun SingleQuestionAiAnalysisPanel(
         ?: false
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ActionPillButton(
-                icon = Icons.Rounded.AutoAwesome,
-                text = if (session.loadingAction == SingleQuestionAiLoadingAction.ANALYZE) "生成中" else "AI补解析",
-                primary = analysis == null,
-                enabled = !isLoading,
-                modifier = Modifier
-                    .weight(1.05f)
-                    .height(46.dp),
-                fillWidthContent = true,
-                onClick = onAnalyze
-            )
-            ActionPillButton(
-                icon = Icons.Rounded.EditNote,
-                text = if (session.loadingAction == SingleQuestionAiLoadingAction.FOLLOW_UP) "追问中" else "追问",
-                primary = false,
-                enabled = analysis != null && !isLoading,
-                modifier = Modifier
-                    .weight(0.85f)
-                    .height(46.dp),
-                fillWidthContent = true,
-                onClick = onToggleFollowUp
-            )
-            ActionPillButton(
-                icon = Icons.Rounded.CheckCircle,
-                text = if (isSaved) "已保存" else "保存到题库",
-                primary = analysis != null && !isSaved,
-                enabled = analysis?.analysis?.isNotBlank() == true && !isLoading && !isSaved,
-                modifier = Modifier
-                    .weight(1.3f)
-                    .height(46.dp),
-                fillWidthContent = true,
-                onClick = onSave
-            )
+        val disclosure = if (hintOnly) {
+            "发送时会把本题题干、选项和当前提问对话发给你配置的 AI 服务。答题阶段只请求提示。"
+        } else {
+            "AI 请求会把本题题干、选项、作答、参考答案、解析及相关对话发给你配置的服务。"
+        }
+        if (!hintOnly || session.followUpExpanded) {
+            Text(disclosure, style = MaterialTheme.typography.bodySmall)
+            if (hasImages) Text("本题含图。AI 只收到文字，可能无法判断依赖图像的问题。", style = MaterialTheme.typography.bodySmall)
+        }
+        if (hintOnly) {
+            TextButton(onClick = onToggleFollowUp, enabled = !isLoading) { Text("问 AI") }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ActionPillButton(
+                    icon = Icons.Rounded.AutoAwesome,
+                    text = if (session.loadingAction == SingleQuestionAiLoadingAction.ANALYZE) "生成中" else "AI补解析",
+                    primary = analysis == null,
+                    enabled = !isLoading,
+                    modifier = Modifier
+                        .weight(1.05f)
+                        .height(46.dp),
+                    fillWidthContent = true,
+                    onClick = onAnalyze
+                )
+                ActionPillButton(
+                    icon = Icons.Rounded.EditNote,
+                    text = if (session.loadingAction == SingleQuestionAiLoadingAction.FOLLOW_UP) "回复中" else "问 AI",
+                    primary = false,
+                    enabled = !isLoading,
+                    modifier = Modifier
+                        .weight(0.85f)
+                        .height(46.dp),
+                    fillWidthContent = true,
+                    onClick = onToggleFollowUp
+                )
+                ActionPillButton(
+                    icon = Icons.Rounded.CheckCircle,
+                    text = if (isSaved) "已保存" else "保存到题库",
+                    primary = analysis != null && !isSaved,
+                    enabled = analysis?.analysis?.isNotBlank() == true && !isLoading && !isSaved,
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .height(46.dp),
+                    fillWidthContent = true,
+                    onClick = onSave
+                )
+            }
         }
 
         when (session.loadingAction) {
@@ -3678,12 +3705,12 @@ private fun SingleQuestionAiAnalysisPanel(
         if (session.messages.isNotEmpty()) {
             SingleQuestionAiConversationCard(session.messages)
         }
-        if (session.followUpExpanded && analysis != null) {
+        if (session.followUpExpanded) {
             OutlinedTextField(
                 value = session.followUpText,
                 onValueChange = onFollowUpTextChange,
-                label = { Text("继续追问这道题") },
-                placeholder = { Text("例如：为什么C选项不对？") },
+                label = { Text("你的问题") },
+                placeholder = { Text(if (hintOnly) "例如：我可以先检查哪个条件？" else "例如：这一步为什么成立？") },
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 2,
                 maxLines = 5,
@@ -3692,7 +3719,7 @@ private fun SingleQuestionAiAnalysisPanel(
             )
             ActionPillButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                text = "发送追问",
+                text = if (hintOnly) "发送问题 · 仅提示" else "发送问题",
                 primary = session.followUpText.isNotBlank(),
                 enabled = session.followUpText.isNotBlank() && !isLoading,
                 modifier = Modifier
