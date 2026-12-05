@@ -39,7 +39,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Button
 import androidx.compose.material3.TextButton
+import com.yiqiu.shirohaquiz.ui.components.QuizSessionExitIconButton
+import com.yiqiu.shirohaquiz.ui.components.StudySessionArrow
+import com.yiqiu.shirohaquiz.ui.components.StudySessionFooter
+import com.yiqiu.shirohaquiz.ui.components.StudySessionHeader
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -102,7 +107,9 @@ private enum class ExamGroupMode {
 fun ExamScreen(
     onBackHome: () -> Unit,
     onGoPractice: () -> Unit,
-    onOpenRecord: (String) -> Unit
+    onOpenRecord: (String) -> Unit,
+    onBack: () -> Unit = onBackHome,
+    manageClock: Boolean = true
 ) {
     val context = LocalContext.current
     val examScopeKey = QuizRepository.currentPracticeScopeKey()
@@ -180,17 +187,11 @@ fun ExamScreen(
     val examQuestion = QuizRepository.currentExamQuestion()
     val examSummary = QuizRepository.examSummary()
 
-    if (QuizRepository.examQuestions.isNotEmpty() && !QuizRepository.examFinished) {
-        LaunchedEffect(QuizRepository.examRemainingSeconds, QuizRepository.examFinished) {
-            if (!QuizRepository.examFinished && QuizRepository.examRemainingSeconds > 0) {
-                delay(1000)
-                QuizRepository.tickExam()
-            }
-        }
+    if (manageClock) ExamSessionClock()
+    if (QuizRepository.examQuestions.isNotEmpty() && !QuizRepository.examFinished && examQuestion != null) {
+        ActiveExamPanel(onBack)
+        return
     }
-
-    val isActiveExamRunning = QuizRepository.examQuestions.isNotEmpty() && !QuizRepository.examFinished && examQuestion != null
-    var examStatusExpanded by rememberSaveable(QuizRepository.examQuestions.size) { mutableStateOf(true) }
 
     Column(
         modifier = Modifier
@@ -198,43 +199,11 @@ fun ExamScreen(
             .padding(horizontal = ShirohaSpacing.Xl, vertical = ShirohaSpacing.Sm),
         verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Sm)) {
-            Text(
-                text = "Exam",
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.labelLarge
-            )
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "考试模式",
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.align(Alignment.CenterStart)
-                )
-                if (isActiveExamRunning && examStatusExpanded) {
-                    ExamCollapseTextPill(
-                        text = "收起",
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .width(64.dp)
-                            .height(28.dp),
-                        onClick = { examStatusExpanded = false }
-                    )
-                }
-                ActionPillButton(
-                    icon = Icons.Rounded.PlayArrow,
-                    text = "切换练习",
-                    primary = false,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .height(44.dp),
-                    onClick = onGoPractice
-                )
-            }
+        StudySessionHeader(if (QuizRepository.examFinished) "模考结果" else "模考设置", onBack = onBack) {
+            TextButton(onClick = onGoPractice, modifier = Modifier.heightIn(min = 48.dp)) { Text("练习设置") }
         }
 
-        if (examScopeQuestions.isEmpty() || availableExamCount == 0) {
+        if (!QuizRepository.examFinished && (examScopeQuestions.isEmpty() || availableExamCount == 0)) {
             EmptyStateIllustration(
                 title = "还没有可用于考试的题目",
                 message = "当前考试支持单选、多选、判断、完形填空和填空题。",
@@ -332,14 +301,6 @@ fun ExamScreen(
                         )
                     }
                 }
-            )
-            return
-        }
-
-        if (!QuizRepository.examFinished && examQuestion != null) {
-            ActiveExamPanel(
-                examStatusExpanded = examStatusExpanded,
-                onExamStatusExpandedChange = { examStatusExpanded = it }
             )
             return
         }
@@ -652,88 +613,25 @@ private fun ExamMetricCard(
 }
 
 @Composable
-private fun ExamCollapseTextPill(
-    text: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = modifier
-            .shirohaNoRippleClickable(onClick = onClick),
-        shape = RoundedCornerShape(ShirohaRadius.Pill),
-        color = ShirohaColors.CardWhite62,
-        border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSoft)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 0.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = ShirohaColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun ExamCollapsedStatusPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    text: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = modifier
-            .shirohaNoRippleClickable(onClick = onClick),
-        shape = RoundedCornerShape(ShirohaRadius.Pill),
-        color = ShirohaColors.CardWhite86,
-        border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineStrong)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 0.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = text,
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Spacer(Modifier.width(7.dp))
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+internal fun ExamSessionClock() {
+    val running = QuizRepository.examQuestions.isNotEmpty() && !QuizRepository.examFinished
+    LaunchedEffect(running, QuizRepository.examOptionShuffleSeed) {
+        while (running && !QuizRepository.examFinished && QuizRepository.examQuestions.isNotEmpty()) {
+            delay(1000)
+            QuizRepository.tickExam()
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ActiveExamPanel(
-    examStatusExpanded: Boolean,
-    onExamStatusExpandedChange: (Boolean) -> Unit
-) {
+private fun ActiveExamPanel(onBack: () -> Unit) {
     val examAutoNextScope = rememberCoroutineScope()
     val examQuestion = QuizRepository.currentExamQuestion() ?: return
     val questionType = examQuestion.type
-    var showAnswerCard by remember { mutableStateOf(false) }
-    var showSubmitConfirm by remember { mutableStateOf(false) }
-    var showExitConfirm by remember { mutableStateOf(false) }
+    var showAnswerCard by rememberSaveable(QuizRepository.examOptionShuffleSeed) { mutableStateOf(false) }
+    var showSubmitConfirm by rememberSaveable(QuizRepository.examOptionShuffleSeed) { mutableStateOf(false) }
+    var showExitConfirm by rememberSaveable(QuizRepository.examOptionShuffleSeed) { mutableStateOf(false) }
     val answeredCount = QuizRepository.examAnsweredCount()
     val unansweredCount = QuizRepository.examQuestions.size - answeredCount
     val displayOptions = remember(
@@ -747,76 +645,6 @@ private fun ActiveExamPanel(
             shuffleEnabled = QuizRepository.examOptionShuffleSessionEnabled,
             sessionSeed = QuizRepository.examOptionShuffleSeed
         )
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(if (examStatusExpanded) 8.dp else 6.dp)) {
-    if (examStatusExpanded) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassCard(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(128.dp)
-                ) {
-                    Text(
-                        formatExamSeconds(QuizRepository.examRemainingSeconds),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text("剩余时间", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                }
-                GlassCard(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(128.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Text("已答题", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(answeredCount.toString(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    ActionPillButton(
-                        icon = Icons.AutoMirrored.Rounded.ListAlt,
-                        text = "答题卡",
-                        primary = false,
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(108.dp)
-                            .height(38.dp),
-                        fillWidthContent = true,
-                        onClick = { showAnswerCard = true }
-                    )
-                }
-            }
-        }
-    } else {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ExamCollapsedStatusPill(
-                icon = Icons.Rounded.Timer,
-                text = formatExamSeconds(QuizRepository.examRemainingSeconds),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp),
-                onClick = { onExamStatusExpandedChange(true) }
-            )
-            ExamCollapsedStatusPill(
-                icon = Icons.AutoMirrored.Rounded.ListAlt,
-                text = "答题卡 $answeredCount/${QuizRepository.examQuestions.size}",
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp),
-                onClick = { showAnswerCard = true }
-            )
-        }
     }
 
     val showInkOnDevice = LocalConfiguration.current.smallestScreenWidthDp >= 600 ||
@@ -836,6 +664,21 @@ private fun ActiveExamPanel(
         Modifier
     }
 
+    val scroll = rememberScrollState()
+    LaunchedEffect(examQuestion.id) { scroll.scrollTo(0) }
+    Column(Modifier.fillMaxSize()) {
+        StudySessionHeader(
+            "模考",
+            detail = "${formatExamSeconds(QuizRepository.examRemainingSeconds)} · 已答 $answeredCount / ${QuizRepository.examQuestions.size}",
+            onBack = onBack
+        ) {
+            TextButton(onClick = { showAnswerCard = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("答题卡") }
+            QuizSessionExitIconButton(contentDescription = "结束本场", onClick = { showExitConfirm = true })
+        }
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
     QuestionInkToolbar(questionInk, showForDevice = showInkOnDevice)
     GlassCard(modifier = questionCardModifier.questionLegacyInkLayer(questionInk)) {
         Row(
@@ -974,65 +817,21 @@ private fun ActiveExamPanel(
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 .questionInkLayer(questionInk, "scratch"))
         }
-        Spacer(Modifier.height(14.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            ActionPillButton(
-                Icons.AutoMirrored.Rounded.ArrowBack,
-                "上一题",
-                primary = false,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp),
-                fillWidthContent = true,
-                onClick = { QuizRepository.previousExamQuestion() }
-            )
-            ActionPillButton(
-                Icons.AutoMirrored.Rounded.ArrowForward,
-                "下一题",
-                primary = false,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp),
-                fillWidthContent = true,
-                onClick = { QuizRepository.nextExamQuestion() }
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            ActionPillButton(
-                Icons.AutoMirrored.Rounded.ExitToApp,
-                "结束本场",
-                primary = false,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp),
-                fillWidthContent = true,
-                onClick = { showExitConfirm = true }
-            )
-            ActionPillButton(
-                Icons.Rounded.CheckCircle,
-                "立即交卷",
-                primary = true,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp),
-                fillWidthContent = true,
-                onClick = {
-                    if (unansweredCount > 0) {
-                        showSubmitConfirm = true
-                    } else {
-                        QuizRepository.submitExam()
-                    }
-                }
-            )
-        }
     }
+        }
+        StudySessionFooter {
+            StudySessionArrow(previous = true, enabled = QuizRepository.examIndex > 0,
+                label = "上一题", onClick = QuizRepository::previousExamQuestion)
+            Button(
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                onClick = {
+                    if (unansweredCount > 0) showSubmitConfirm = true
+                    else QuizRepository.submitExam()
+                }
+            ) { Text("交卷") }
+            StudySessionArrow(previous = false, enabled = QuizRepository.examIndex < QuizRepository.examQuestions.lastIndex,
+                label = "下一题", onClick = QuizRepository::nextExamQuestion)
+        }
     }
 
     if (showExitConfirm) {

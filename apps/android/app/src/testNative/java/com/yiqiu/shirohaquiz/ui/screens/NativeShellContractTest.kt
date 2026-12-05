@@ -1,0 +1,139 @@
+package com.yiqiu.shirohaquiz.ui.screens
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createComposeRule
+import com.yiqiu.shirohaquiz.importer.model.Question
+import com.yiqiu.shirohaquiz.importer.model.QuestionImage
+import com.yiqiu.shirohaquiz.importer.model.QuestionType
+import com.yiqiu.shirohaquiz.state.QuizRepository
+import com.yiqiu.shirohaquiz.ui.app.ShirohaAppShell
+import com.yiqiu.shirohaquiz.ui.theme.ShirohaQuizTheme
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h640dp")
+class NativeShellContractTest {
+    @get:Rule val ui = createComposeRule()
+    private val context: Context get() = RuntimeEnvironment.getApplication()
+
+    @Before fun setup() {
+        QuizRepository.resetForTesting()
+        QuizRepository.init(context)
+        QuizRepository.setPracticeAutoSubmitEnabled(context, false)
+        QuizRepository.setPracticeAutoNextEnabled(context, false)
+    }
+
+    @Test fun fourRootsConnectToExistingScreensAndBankCanResumePracticeAcrossRestore() {
+        val bank = installSample()
+        val restore = StateRestorationTester(ui)
+        restore.setContent { ShirohaQuizTheme(darkTheme = false) { ShirohaAppShell() } }
+        for (tab in listOf("学习", "题库", "统计", "我的")) {
+            ui.onNode(hasText(tab) and hasClickAction()).assertExists()
+        }
+        click("统计")
+        ui.onNodeWithText("学习记录").assertExists()
+        click("我的")
+        ui.onNodeWithText("数据管理").assertExists()
+        click("题库")
+        ui.onNodeWithText("导入题库").assertExists()
+        click(bank.name)
+        ui.onNodeWithText("开始练习").assertExists()
+        click("开始练习")
+        ui.onNodeWithText("统计").assertDoesNotExist()
+        ui.onNodeWithText("提交答案").assertIsDisplayed()
+        ui.onNodeWithText("正确答案", substring = true).assertDoesNotExist()
+        waitForImage("合成制图.png")
+        waitForImage("合成电路.png")
+        ui.onNodeWithContentDescription("参考图.png").assertDoesNotExist()
+        click("对")
+        restore.emulateSavedInstanceStateRestore()
+        assertEquals(listOf("A"), QuizRepository.selectedAnswer)
+        ui.onNodeWithText("提交答案").assertIsDisplayed()
+        ui.onNodeWithContentDescription("返回").performSemanticsAction(SemanticsActions.OnClick)
+        click("继续练习")
+        assertEquals(listOf("A"), QuizRepository.selectedAnswer)
+        click("提交答案")
+        assertEquals(true, QuizRepository.practiceLastResult?.correct)
+        waitForImage("参考图.png")
+        click("收起解析")
+        ui.onNodeWithText("展开解析").assertExists()
+        ui.onNodeWithText("统计").assertDoesNotExist()
+    }
+
+    @Test fun examFooterAndReturnKeepDraftAndUseExistingScore() {
+        val bank = installSample()
+        QuizRepository.setActiveBank(context, bank.id)
+        assertTrue(QuizRepository.startExam(2, 30))
+        ui.setContent { ShirohaQuizTheme(darkTheme = true) { ShirohaAppShell() } }
+        click("继续模考")
+        ui.onNodeWithText("交卷").assertIsDisplayed()
+        ui.onNodeWithText("学习").assertDoesNotExist()
+        click("错")
+        ui.onNodeWithContentDescription("下一题").performSemanticsAction(SemanticsActions.OnClick)
+        click("对")
+        val before = QuizRepository.examAnswers.toMap()
+        ui.onNodeWithContentDescription("返回").performSemanticsAction(SemanticsActions.OnClick)
+        click("继续模考")
+        assertEquals(before, QuizRepository.examAnswers.toMap())
+        assertEquals(1, QuizRepository.examIndex)
+        click("交卷")
+        assertTrue(QuizRepository.examFinished)
+        assertEquals(1, QuizRepository.studyRecords.first().correct)
+    }
+
+    private fun waitForImage(name: String) =
+        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription(name).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun click(text: String) =
+        ui.onNode(hasText(text) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+
+    private fun installSample(): com.yiqiu.shirohaquiz.state.QuizBank {
+        fun image(name: String, field: String, circuit: Boolean): QuestionImage {
+            val file = File(context.filesDir, name)
+            val bitmap = Bitmap.createBitmap(900, 300, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.WHITE)
+            val paint = Paint().apply { color = if (circuit) Color.rgb(26, 100, 75) else Color.BLACK; strokeWidth = 3f }
+            if (circuit) {
+                canvas.drawLine(20f, 30f, 250f, 30f, paint)
+                canvas.drawLine(250f, 30f, 250f, 190f, paint)
+                canvas.drawCircle(250f, 190f, 20f, paint)
+            } else {
+                paint.style = Paint.Style.STROKE
+                canvas.drawRect(40f, 30f, 620f, 250f, paint)
+                canvas.drawLine(40f, 272f, 620f, 272f, paint)
+            }
+            file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            bitmap.recycle()
+            return QuestionImage(localPath = file.path, sourceName = name, field = field)
+        }
+        val fence = 96.toChar().toString().repeat(3)
+        val markup = listOf("合成题一", "\$\$", "\\begin{aligned}", "x_1 = \\frac{1}{2} \\\\",
+            "x_2 = x_1^2 \\\\", "x_3 = x_1 + x_2", "\\end{aligned}", "\$\$", "",
+            "| 节点 | 度 |", "| --- | --- |", "| A | 2 |", "", fence + "kotlin", "val degree = edges.size", fence)
+            .joinToString("\n")
+        val questions = listOf(
+            Question(id = "shell-1", type = QuestionType.JUDGE, question = markup, answer = listOf("A"), analysis = "合成解析",
+                images = listOf(image("合成制图.png", "stem", false), image("合成电路.png", "option:A", true),
+                    image("参考图.png", "answer", false))),
+            Question(id = "shell-2", type = QuestionType.JUDGE, question = "合成题二", answer = listOf("A"))
+        )
+        QuizRepository.saveReviewedBank(context, "合成课程", "测试分组", null, questions)
+        return QuizRepository.banks.last()
+    }
+}

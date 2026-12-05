@@ -26,6 +26,7 @@
             android:name="com.yiqiu.shirohaquiz.MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
             tools:replace="android:exported" />
 
         <activity-alias

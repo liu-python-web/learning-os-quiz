@@ -46,9 +46,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.ViewModelProvider
 import com.yiqiu.shirohaquiz.document.DocumentRecognitionManager
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.app.ShirohaAppShell
+import com.yiqiu.shirohaquiz.ui.app.AppShellState
 import com.yiqiu.shirohaquiz.ui.components.clearMathRenderCaches
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaColors
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaMotion
@@ -65,6 +67,7 @@ class MainActivity : ComponentActivity() {
         com.yiqiu.shirohaquiz.sync.webdav.WebDavAutoBackup.schedule(applicationContext)
         LauncherIconSwitcher.applyShirohaMode(applicationContext, QuizRepository.shirohaModeEnabled)
         applyStatusBarTheme(QuizRepository.darkThemeEnabled)
+        val shellState = ViewModelProvider(this)[AppShellState::class.java]
         setContent {
             val darkTheme = QuizRepository.darkThemeEnabled
             SideEffect {
@@ -72,7 +75,7 @@ class MainActivity : ComponentActivity() {
             }
             ShirohaQuizTheme(darkTheme = darkTheme) {
                 ShirohaStartupGate {
-                    ShirohaAppShell()
+                    ShirohaAppShell(shellState.importDraft, shellState.practiceUi)
                 }
             }
         }

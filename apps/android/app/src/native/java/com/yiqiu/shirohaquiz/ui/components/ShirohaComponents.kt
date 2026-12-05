@@ -275,7 +275,7 @@ fun QuizSessionExitIconButton(
 
     Surface(
         modifier = modifier
-            .size(46.dp)
+            .size(48.dp)
             .clip(shape)
             .clickable(
                 interactionSource = interactionSource,
@@ -400,7 +400,7 @@ fun QuizOptionCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 42.dp)
+                .defaultMinSize(minHeight = 48.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .semantics { stateDescription = accessibilityState }
                 .clickable(

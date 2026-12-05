@@ -1,6 +1,10 @@
 package com.yiqiu.shirohaquiz.ui.screens
 
 import androidx.activity.compose.BackHandler
+import com.yiqiu.shirohaquiz.ui.components.StudySessionHeader
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,8 +78,7 @@ fun BankDetailScreen(
     } else {
         QuizRepository.banks.firstOrNull { it.id == bankId }
     }
-    val isActive = bank?.id == QuizRepository.activeBank()?.id
-    var showSlashedList by remember(bank?.id) { mutableStateOf(false) }
+    var showSlashedList by rememberSaveable(bank?.id) { mutableStateOf(false) }
     var showDeleteBankConfirm by remember(bank?.id) { mutableStateOf(false) }
 
     BackHandler(enabled = showSlashedList) { showSlashedList = false }
@@ -101,10 +105,9 @@ fun BankDetailScreen(
             .padding(horizontal = ShirohaSpacing.Xl, vertical = ShirohaSpacing.Sm),
         verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
     ) {
-        ShirohaHeader(
-            kicker = "Bank Detail",
+        StudySessionHeader(
             title = bank?.let { bankDisplayPath(it.groupName, it.name) } ?: "题库详情",
-            subtitle = "题库摘要、题型分布和快速操作。"
+            onBack = if (showSlashedList) ({ showSlashedList = false }) else onBack
         )
 
         if (bank == null) {
@@ -136,77 +139,33 @@ fun BankDetailScreen(
             return
         }
 
-        GlassCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "题库摘要",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                ActionPillButton(
-                    icon = Icons.Rounded.Done,
-                    text = if (isActive) "当前题库" else "设为当前",
-                    primary = true,
-                    modifier = Modifier.height(44.dp),
-                    onClick = {
-                        if (!isActive) {
-                            QuizRepository.setActiveBank(context, bank.id)
-                        }
-                    }
-                )
+        val hasPractice = QuizRepository.practiceQuestions.isNotEmpty()
+        val examRunning = QuizRepository.examQuestions.isNotEmpty() && !QuizRepository.examFinished
+        val isScope = QuizRepository.practiceScopeType == QuizRepository.PRACTICE_SCOPE_BANK &&
+            QuizRepository.practiceScopeValue == bank.id
+        Text(listOf("${bank.questions.size} 题", if (isScope) "当前练习范围" else null).filterNotNull().joinToString(" · "),
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (hasPractice && QuizRepository.currentPracticeSourceBank()?.id != bank.id) {
+            Text("有进行中的练习，可先返回该会话。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Button(
+            onClick = onGoPractice,
+            enabled = hasPractice || QuizRepository.practiceAvailableQuestionCount(bank) > 0,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+        ) { Text(if (hasPractice) "继续练习" else "开始练习") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onGoExam, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text(if (examRunning) "继续模考" else "模拟考试")
             }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StatusChip("${bank.questions.size} 题", selected = true)
-                StatusChip(bank.groupName.ifBlank { DEFAULT_BANK_GROUP_NAME }, selected = false)
-                StatusChip(if (isActive) "活动题库" else "可切换题库", selected = isActive)
-                Spacer(Modifier.weight(1f))
-                SlashedBankChip(
-                    count = QuizRepository.slashedQuestionCount(bank.id),
-                    onClick = { showSlashedList = true }
-                )
+            OutlinedButton(onClick = {
+                if (examRunning) QuizRepository.setPracticeBankScope(context, bank.id)
+                else QuizRepository.setActiveBank(context, bank.id)
+            }, enabled = !isScope, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text(if (isScope) "已设为练习范围" else "设为练习范围")
             }
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = "单选 ${bank.questions.count { it.type == QuestionType.SINGLE }} · 多选 ${bank.questions.count { it.type == QuestionType.MULTIPLE }} · 判断 ${bank.questions.count { it.type == QuestionType.JUDGE }} · 主观 ${bank.questions.count { it.type == QuestionType.BLANK || it.type == QuestionType.SHORT }}",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ActionPillButton(
-                    icon = Icons.Rounded.PlayArrow,
-                    text = "进入练习",
-                    primary = false,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                    fillWidthContent = true,
-                    onClick = onGoPractice
-                )
-                ActionPillButton(
-                    icon = Icons.Rounded.Timer,
-                    text = "进入考试",
-                    primary = false,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                    fillWidthContent = true,
-                    onClick = onGoExam
-                )
-            }
+        }
+        TextButton(onClick = { showSlashedList = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("已划除 ${QuizRepository.slashedQuestionCount(bank.id)} 题")
         }
 
         GlassCard {
@@ -225,7 +184,7 @@ fun BankDetailScreen(
                     icon = Icons.Rounded.Edit,
                     text = "二次核对",
                     primary = false,
-                    modifier = Modifier.height(42.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = onOpenReview
                 )
             }
@@ -259,31 +218,6 @@ fun BankDetailScreen(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun SlashedBankChip(
-    count: Int,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = Modifier
-            .height(32.dp)
-            .shirohaNoRippleClickable(onClick = onClick),
-        shape = RoundedCornerShape(ShirohaRadius.Pill),
-        color = ShirohaColors.BrandPrimarySoft,
-        border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSelected)
-    ) {
-        Text(
-            text = "斩 $count",
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.SemiBold,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
