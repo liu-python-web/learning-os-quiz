@@ -310,6 +310,7 @@ internal fun ShirohaAppShell(
                                 bankId = detailBankId,
                                 onBack = { navigateBack() },
                                 onGoPractice = { detailBankId?.let(::startBank) },
+                                onOpenPracticeSession = { openOrReturnTo(MainTab.Practice) },
                                 onGoExam = {
                                     if (QuizRepository.examQuestions.isEmpty() || QuizRepository.examFinished) {
                                         detailBankId?.let { QuizRepository.setPracticeBankScope(context, it) }

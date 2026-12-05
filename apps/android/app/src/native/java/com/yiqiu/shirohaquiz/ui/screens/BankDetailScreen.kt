@@ -69,6 +69,7 @@ fun BankDetailScreen(
     bankId: String?,
     onBack: () -> Unit,
     onGoPractice: () -> Unit,
+    onOpenPracticeSession: () -> Unit,
     onGoExam: () -> Unit,
     onOpenReview: () -> Unit
 ) {
@@ -78,6 +79,9 @@ fun BankDetailScreen(
     } else {
         QuizRepository.banks.firstOrNull { it.id == bankId }
     }
+    var showPracticeFilter by rememberSaveable(bank?.id) { mutableStateOf(false) }
+    var practiceChapter by rememberSaveable(bank?.id) { mutableStateOf<String?>(null) }
+    var practiceType by rememberSaveable(bank?.id) { mutableStateOf<String?>(null) }
     var showSlashedList by rememberSaveable(bank?.id) { mutableStateOf(false) }
     var showDeleteBankConfirm by remember(bank?.id) { mutableStateOf(false) }
 
@@ -153,6 +157,25 @@ fun BankDetailScreen(
             enabled = hasPractice || QuizRepository.practiceAvailableQuestionCount(bank) > 0,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
         ) { Text(if (hasPractice) "继续练习" else "开始练习") }
+        OutlinedButton(
+            onClick = { showPracticeFilter = true },
+            enabled = QuizRepository.practiceAvailableQuestionCount(bank) > 0,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        ) { Text("分类刷题") }
+        if (showPracticeFilter) {
+            BankPracticeFilterDialog(
+                bank = bank,
+                chapter = practiceChapter,
+                type = practiceType,
+                onChapter = { practiceChapter = it },
+                onType = { practiceType = it },
+                onDismiss = { showPracticeFilter = false },
+                onOpenPracticeSession = {
+                    showPracticeFilter = false
+                    onOpenPracticeSession()
+                }
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onGoExam, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                 Text(if (examRunning) "继续模考" else "模拟考试")
@@ -296,7 +319,7 @@ private fun QuestionPreviewBlock(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        StatusChip(typeLabel(question.type))
+        StatusChip(bankQuestionTypeLabel(question.type))
         if (editable) {
             Spacer(Modifier.weight(1f))
             ActionPillButton(
@@ -367,7 +390,7 @@ private fun QuestionEditDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "题型：${typeLabel(question.type)}",
+                    text = "题型：${bankQuestionTypeLabel(question.type)}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -506,7 +529,7 @@ private fun normalizeBankEditorMultilineText(value: String): String {
     return rows.joinToString("\n")
 }
 
-private fun typeLabel(type: QuestionType): String = when (type) {
+internal fun bankQuestionTypeLabel(type: QuestionType): String = when (type) {
     QuestionType.SINGLE -> "单选题"
     QuestionType.MULTIPLE -> "多选题"
     QuestionType.JUDGE -> "判断题"

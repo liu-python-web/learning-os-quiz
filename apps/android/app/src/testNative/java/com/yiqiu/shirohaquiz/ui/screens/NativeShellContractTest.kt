@@ -96,6 +96,88 @@ class NativeShellContractTest {
         assertEquals(1, QuizRepository.studyRecords.first().correct)
     }
 
+    @Test fun importedPracticeFiltersIntersectAndRequireExplicitSessionReplacement() {
+        val payload = """
+            {"banks":[
+              {"id":"filter-a","name":"合成目标库","questions":[
+                {"id":"shared","type":"short","question":"合成计算题","category":"共用章节","answer":["42"],"tags":["源题型:计算题"]},
+                {"id":"brief","type":"short","question":"计算这个值","category":"共用章节","answer":["1"]},
+                {"id":"plain","type":"judge","question":"未分类判断","answer":["A"]},
+                {"id":"other","type":"single","question":"第二章单选","category":"第二章","options":[{"key":"A","text":"甲"},{"key":"B","text":"乙"}],"answer":["A"]}
+              ]},
+              {"id":"filter-b","name":"合成另一库","questions":[
+                {"id":"shared","type":"short","question":"另一库的同名章节计算题","category":"共用章节","answer":["99"],"tags":["源题型：计算题"]},
+                {"id":"old","type":"judge","question":"旧会话判断","answer":["A"]},
+                {"id":"draft","type":"judge","question":"旧会话草稿","answer":["A"]}
+              ]}
+            ]}
+        """.trimIndent()
+        assertEquals(2, QuizRepository.parseImportJsonPreview(payload)?.banks?.size)
+        QuizRepository.importBackupBytes(context, "synth-filter.json", payload.toByteArray())
+        val target = QuizRepository.banks.single { it.name == "合成目标库" }
+        val other = QuizRepository.banks.single { it.name == "合成另一库" }
+        assertEquals(listOf("源题型:计算题"), target.questions.first().tags)
+        assertEquals(listOf("A", "B"), target.questions.last().options.map { it.key })
+        assertTrue(QuizRepository.startPracticeSession(
+            questionCount = 2,
+            allowedTypes = setOf(QuestionType.JUDGE),
+            sourceItems = QuizRepository.activePracticePoolSources(other),
+            randomize = false
+        ))
+        QuizRepository.toggleAnswer("A", multiple = false)
+        assertEquals(true, QuizRepository.submitPracticeQuestion()?.correct)
+        QuizRepository.nextQuestion()
+        QuizRepository.toggleAnswer("B", multiple = false)
+        val restore = StateRestorationTester(ui)
+        restore.setContent { ShirohaQuizTheme(darkTheme = false) { ShirohaAppShell() } }
+
+        click("题库")
+        click(target.name)
+        click("分类刷题")
+        ui.onNodeWithText("符合条件：4 题").assertExists()
+        click("章节：全部")
+        click("未分类")
+        ui.onNodeWithText("符合条件：1 题").assertExists()
+        click("题型：全部")
+        click("计算题")
+        ui.onNodeWithText("符合条件：0 题").assertExists()
+        ui.onNodeWithText("开始分类练习").assertIsNotEnabled()
+        click("清空筛选")
+        click("章节：全部")
+        click("共用章节")
+        click("题型：全部")
+        click("简答／未细分")
+        ui.onNodeWithText("符合条件：1 题").assertExists()
+        click("题型：简答／未细分")
+        click("计算题")
+        restore.emulateSavedInstanceStateRestore()
+        ui.onNodeWithText("题型：计算题").assertExists()
+        ui.onNodeWithText("章节：共用章节").assertExists()
+        ui.onNodeWithText("符合条件：1 题").assertExists()
+
+        click("开始分类练习")
+        click("继续当前练习")
+        assertEquals(other.id, QuizRepository.currentPracticeSourceBank()?.id)
+        assertEquals(listOf("B"), QuizRepository.selectedAnswer)
+        ui.onNodeWithContentDescription("返回").performSemanticsAction(SemanticsActions.OnClick)
+        click("分类刷题")
+        ui.onNodeWithText("符合条件：1 题").assertExists()
+        click("开始分类练习")
+        click("确认开始新练习")
+        assertEquals(target.id, QuizRepository.currentPracticeSourceBank()?.id)
+        assertEquals(listOf("old"), QuizRepository.studyRecords.single { it.bankId == other.id }
+            .questionResults.map { it.question.id })
+        assertEquals(listOf("shared"), QuizRepository.practiceQuestions.map { it.id })
+        assertEquals("合成计算题", QuizRepository.currentPracticeQuestion()?.question)
+        assertEquals(QuestionType.SHORT, QuizRepository.currentPracticeQuestion()?.type)
+        ui.runOnIdle {
+            QuizRepository.updatePracticeTextAnswer("42")
+            val result = QuizRepository.submitPracticeQuestion()
+            assertEquals("42", result?.answerText)
+            assertEquals(false, result?.autoScored)
+        }
+    }
+
     private fun waitForImage(name: String) =
         ui.waitUntil(10000) { ui.onAllNodesWithContentDescription(name).fetchSemanticsNodes().isNotEmpty() }
 
