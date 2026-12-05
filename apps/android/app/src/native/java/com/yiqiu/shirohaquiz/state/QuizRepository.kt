@@ -19,6 +19,8 @@ import com.yiqiu.shirohaquiz.importer.model.InkPoint
 import com.yiqiu.shirohaquiz.importer.model.InkGeometry
 import com.yiqiu.shirohaquiz.importer.model.MultiBlankSupport
 import com.yiqiu.shirohaquiz.importer.model.Option
+import com.yiqiu.shirohaquiz.importer.model.judgeOptionKey
+import com.yiqiu.shirohaquiz.importer.model.withJudgeOptions
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionImage
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
@@ -3409,24 +3411,35 @@ object QuizRepository {
                 "Unknown question type would fall back to single choice"
             }
         }
+        val imageOptionKeys = imageOptionKeys(question)
         val options = question.opt("options")
         if (question.has("options")) {
             require(options is JSONArray || options is JSONObject) { "Invalid question options" }
-            fun option(value: Any) {
-                require(value is String && value.isNotBlank() || value is JSONObject) { "Invalid option" }
+            fun option(value: Any, key: String) {
+                require(value is String && (value.isNotBlank() || key in imageOptionKeys) || value is JSONObject) { "Invalid option" }
                 if (value is JSONObject) {
                     validateBackupFields(value, strings = listOf("key", "text", "value", "content", "label"))
-                    require(listOf("text", "value", "content", "label").any { value.optString(it).isNotBlank() }) { "Empty option would be lost" }
+                    require(key in imageOptionKeys || listOf("text", "value", "content", "label").any { value.optString(it).isNotBlank() }) {
+                        "Empty option would be lost"
+                    }
                 }
             }
-            if (options is JSONArray) for (i in 0 until options.length()) option(options.get(i))
-            if (options is JSONObject) options.keys().forEach { key -> require(key.isNotBlank()); option(options.get(key)) }
+            if (options is JSONArray) for (i in 0 until options.length()) {
+                val value = options.get(i)
+                val key = (value as? JSONObject)?.optString("key").orEmpty().ifBlank { optionKeyForIndex(i) }
+                option(value, key)
+            }
+            if (options is JSONObject) options.keys().forEach { key -> require(key.isNotBlank()); option(options.get(key), key) }
         }
         listOf("answer", "answers", "correctAnswer", "correctAnswers").forEach { key ->
             if (question.has(key)) {
                 val value = question.get(key)
-                require(value is String || value is JSONArray) { "Invalid answer" }
-                if (value is JSONArray) for (i in 0 until value.length()) require(value.get(i) is String) { "Invalid answer element" }
+                val isJudge = parseQuestionType(question.optString("type")) == QuestionType.JUDGE
+                require(value is String || value is JSONArray || (isJudge && value is Boolean)) { "Invalid answer" }
+                if (value is JSONArray) for (i in 0 until value.length()) {
+                    val element = value.get(i)
+                    require(element is String || (isJudge && element is Boolean)) { "Invalid answer element" }
+                }
             }
         }
         if (question.has("clozeItems")) {
@@ -5004,7 +5017,7 @@ object QuizRepository {
     }
 
     private fun sanitizeQuestion(question: Question): Question {
-        val blankSanitized = MultiBlankSupport.sanitizeQuestion(question)
+        val blankSanitized = MultiBlankSupport.sanitizeQuestion(question.withJudgeOptions())
         val cleanQuestion = stripEmbeddedAnswerBracket(blankSanitized.question, blankSanitized.answer)
         return if (cleanQuestion == blankSanitized.question) blankSanitized else blankSanitized.copy(question = cleanQuestion)
     }
@@ -5022,8 +5035,7 @@ object QuizRepository {
         } ?: return stem
 
         return stem.removeRange(match.range)
-            .replace(Regex("""\s+([?？。；;，,])"""), "$1")
-            .replace(Regex("""\s+"""), " ")
+            .replace(Regex("""[^\S\r\n]+([?？。；;，,])"""), "$1")
             .trim()
             .trimEnd('，', ',', '；', ';', ':', '：')
             .trim()
@@ -5101,10 +5113,13 @@ object QuizRepository {
         }
         val correct = when (question.type) {
             QuestionType.SINGLE,
-            QuestionType.MULTIPLE,
-            QuestionType.JUDGE -> hasReferenceAnswer &&
+            QuestionType.MULTIPLE -> hasReferenceAnswer &&
                 normalizeJudgeAnswersForCompare(normalizedUserAnswer) == normalizeJudgeAnswersForCompare(referenceAnswer) &&
                 normalizedUserAnswer.isNotEmpty()
+            QuestionType.JUDGE -> {
+                val expected = referenceAnswer.singleOrNull()?.let(question::judgeOptionKey)
+                expected != null && normalizedUserAnswer.singleOrNull()?.let(question::judgeOptionKey) == expected
+            }
             QuestionType.CLOZE -> hasReferenceAnswer &&
                 ClozeSupport.correctCount(question, normalizedUserAnswer) == question.clozeItems.size &&
                 ClozeSupport.allAnswered(question, normalizedUserAnswer)
@@ -6047,10 +6062,19 @@ object QuizRepository {
             .filter { it.isNotBlank() }
     }
 
+    private fun imageOptionKeys(question: JSONObject): Set<String> = buildSet {
+        val images = question.optJSONArray("images") ?: return@buildSet
+        for (index in 0 until images.length()) {
+            val field = images.optJSONObject(index)?.optString("field").orEmpty()
+            if (field.startsWith("option:")) add(field.removePrefix("option:"))
+        }
+    }
+
     internal fun parseQuestion(questionJson: JSONObject): Question {
         val questionType = parseQuestionType(questionJson.optString("type"))
         val optionsArray = questionJson.optJSONArray("options")
         val optionsObject = questionJson.optJSONObject("options")
+        val imageOptionKeys = imageOptionKeys(questionJson)
 
         val options = buildList {
             when {
@@ -6065,10 +6089,11 @@ object QuizRepository {
                                 optionJson.optString("content"),
                                 optionJson.optString("label")
                             ).firstOrNull { it.isNotBlank() }.orEmpty()
-                            add(Option(key = key, text = text))
+                            add(Option(key = key, text = normalizeJsonMultilineText(text)))
                         } else {
-                            val text = optionsArray.optString(k).trim()
-                            if (text.isNotBlank()) add(Option(key = optionKeyForIndex(k), text = text))
+                            val text = normalizeJsonMultilineText(optionsArray.optString(k)).trim()
+                            val key = optionKeyForIndex(k)
+                            if (text.isNotBlank() || key in imageOptionKeys) add(Option(key, text))
                         }
                     }
                 }
@@ -6085,8 +6110,8 @@ object QuizRepository {
                                 value.optString("label")
                             ).firstOrNull { it.isNotBlank() }.orEmpty()
                             else -> value?.toString().orEmpty()
-                        }.trim()
-                        if (key.isNotBlank() && text.isNotBlank()) add(Option(key = key, text = text))
+                        }.let(::normalizeJsonMultilineText).trim()
+                        if (key.isNotBlank() && (text.isNotBlank() || key in imageOptionKeys)) add(Option(key = key, text = text))
                     }
                 }
             }
@@ -6206,7 +6231,7 @@ object QuizRepository {
         return json.optDouble(key).takeIf { it.isFinite() }
     }
 
-    private fun parseQuestionType(rawType: String?): QuestionType {
+    internal fun parseQuestionType(rawType: String?): QuestionType {
         val value = rawType.orEmpty().trim()
         if (value.isBlank()) return QuestionType.SINGLE
         return when (value.lowercase(Locale.ROOT).replace("-", "_").replace(" ", "_")) {

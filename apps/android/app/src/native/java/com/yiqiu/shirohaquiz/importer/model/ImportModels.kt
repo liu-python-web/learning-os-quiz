@@ -65,6 +65,24 @@ fun Question.imagesAt(field: String) = images.filter { it.field == field }.sorte
 
 fun Question.imageFields() = listOf("stem") + options.map { "option:" + it.key } + listOf("answer", "analysis")
 
+private val defaultJudgeOptions = listOf(Option("A", "对"), Option("B", "错"))
+
+internal fun Question.withJudgeOptions(): Question =
+    if (type == QuestionType.JUDGE && options.isEmpty()) copy(options = defaultJudgeOptions) else this
+
+internal fun judgeAnswerKey(answer: String): String? = when (answer.trim().uppercase()) {
+    "A", "正确", "对", "是", "√", "✓", "✔", "☑", "TRUE", "T" -> "A"
+    "B", "错误", "错", "否", "×", "✗", "✖", "X", "FALSE", "F" -> "B"
+    else -> null
+}
+
+internal fun Question.judgeOptionKey(answer: String): String? {
+    val choices = withJudgeOptions().options
+    choices.firstOrNull { it.key.equals(answer.trim(), ignoreCase = true) }?.let { return it.key }
+    val key = judgeAnswerKey(answer) ?: return null
+    return choices.singleOrNull { judgeAnswerKey(it.key) == key }?.key
+}
+
 enum class QuestionType {
     SINGLE,
     MULTIPLE,

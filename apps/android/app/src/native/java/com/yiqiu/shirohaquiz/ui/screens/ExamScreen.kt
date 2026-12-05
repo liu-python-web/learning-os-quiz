@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yiqiu.shirohaquiz.importer.model.MultiBlankSupport
+import com.yiqiu.shirohaquiz.importer.model.withJudgeOptions
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.state.ExamSummary
@@ -1090,17 +1091,18 @@ private fun examDisplayOptions(
     shuffleEnabled: Boolean,
     sessionSeed: Long
 ): List<ExamDisplayOption> {
+    val choices = question.withJudgeOptions().options
     val canShuffle = shuffleEnabled &&
         (question.type == QuestionType.SINGLE || question.type == QuestionType.MULTIPLE) &&
-        question.options.size > 1
+        choices.size > 1
     val orderedOptions = if (canShuffle) {
         val seedSource = "${question.id}|${question.number}|${question.question}"
         val seed = sessionSeed xor seedSource.hashCode().toLong()
-        question.options.toMutableList().also { options ->
+        choices.toMutableList().also { options ->
             java.util.Collections.shuffle(options, java.util.Random(seed))
         }
     } else {
-        question.options
+        choices
     }
     return orderedOptions.mapIndexed { index, option ->
         ExamDisplayOption(

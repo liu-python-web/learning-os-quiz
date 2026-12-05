@@ -122,6 +122,39 @@ class NativeImportScreenTest {
         assertEquals(2, QuizRepository.studyRecords.first().questionResults.single().question.images.count { it.field == "analysis" })
     }
 
+    @Test fun judgeWithoutOptionsShowsBothChoicesInPracticeAndExam() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        QuizRepository.resetForTesting()
+        QuizRepository.init(context)
+        val preview = com.yiqiu.shirohaquiz.importer.parser.NativeImportPreview.read(
+            """[{"id":"judge-ui","type":"judge","question":"干冰是固态二氧化碳。","answer":["True"]}]""", "judge.json"
+        ).result
+        ReviewedImport("判断题样例", "", null, preview).confirm(context)
+        QuizRepository.setPracticeAutoSubmitEnabled(context, false)
+        assertTrue(QuizRepository.startPracticeSession(1, emptySet(), randomize = false))
+        val exam = mutableStateOf(false)
+        ui.setContent {
+            if (exam.value) ExamScreen({}, {}, {}) else PracticeScreen()
+        }
+        fun choose(label: String) {
+            ui.onNodeWithText("对").assertExists()
+            ui.onNodeWithText("错").assertExists()
+            ui.onNode(hasText(label) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        }
+        choose("对")
+        ui.runOnIdle {
+            assertTrue(requireNotNull(QuizRepository.submitPracticeQuestion()).correct)
+            assertTrue(QuizRepository.startExam(1, 30))
+            exam.value = true
+        }
+        choose("错")
+        ui.runOnIdle {
+            assertEquals(listOf("B"), QuizRepository.examAnswers["judge-ui"])
+            QuizRepository.submitExam()
+            assertEquals(false, QuizRepository.studyRecords.first().questionResults.single().correct)
+        }
+    }
+
     @Test fun fullBackupPickerCancelPreservesCurrentBanks() = checkFullBackupPicker(restore = false)
 
     @Test fun fullBackupPickerRestoresStoredImageAfterConfirmation() = checkFullBackupPicker(restore = true)

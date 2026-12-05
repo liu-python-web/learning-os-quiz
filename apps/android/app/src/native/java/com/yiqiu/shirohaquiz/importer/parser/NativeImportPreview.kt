@@ -99,7 +99,8 @@ internal object NativeImportPreview {
                 item.has("images") && item.optJSONArray("images") == null -> "图片字段应为数组"
                 item.has("options") && item.optJSONArray("options") == null && item.optJSONObject("options") == null -> "选项字段应为数组或键值对象"
                 listOf("answer", "answers", "correctAnswer", "correctAnswers").any { key ->
-                    item.has(key) && item.opt(key) !is String && item.opt(key) !is JSONArray
+                    item.has(key) && item.opt(key) !is String && item.opt(key) !is JSONArray &&
+                        !(item.opt(key) is Boolean && QuizRepository.parseQuestionType(item.optString("type")) == QuestionType.JUDGE)
                 } -> "答案字段应为文本或数组"
                 else -> ""
             }

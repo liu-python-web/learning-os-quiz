@@ -5,6 +5,7 @@ import com.yiqiu.shirohaquiz.importer.model.ImportWarning
 import com.yiqiu.shirohaquiz.importer.model.MultiBlankSupport
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.imageFields
+import com.yiqiu.shirohaquiz.importer.model.judgeOptionKey
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.importer.model.WarningLevel
 
@@ -20,7 +21,9 @@ object ImportValidator {
                 warnings += ImportWarning(WarningLevel.ERROR, question.number, "题干为空")
             }
 
-            if (question.options.any { it.key.isBlank() || it.text.isBlank() } ||
+            if (question.options.any { option ->
+                    option.key.isBlank() || (option.text.isBlank() && question.images.none { it.field == "option:${option.key}" })
+                } ||
                 question.options.map { it.key.trim().uppercase() }.distinct().size != question.options.size) {
                 warnings += ImportWarning(WarningLevel.ERROR, question.number, "选项有空值或重复键")
             }
@@ -53,7 +56,7 @@ object ImportValidator {
                 QuestionType.JUDGE -> {
                     if (question.options.size < 2) warnings += ImportWarning(WarningLevel.WARNING, question.number, "判断题缺少对/错选项，已尝试自动补全")
                     if (question.answer.isEmpty()) warnings += ImportWarning(WarningLevel.WARNING, question.number, "判断题未识别到答案")
-                    if (question.answer.any { !isValidJudgeAnswer(it) }) warnings += ImportWarning(WarningLevel.WARNING, question.number, "判断题答案不是标准对/错标记")
+                    if (question.answer.any { question.judgeOptionKey(it) == null }) warnings += ImportWarning(WarningLevel.WARNING, question.number, "判断题答案不是标准对/错标记")
                 }
 
                 QuestionType.CLOZE -> {
@@ -109,11 +112,4 @@ object ImportValidator {
         }
     }
 
-    private fun isValidJudgeAnswer(answer: String): Boolean {
-        return when (answer.trim().lowercase()) {
-            "a", "b", "正确", "错误", "对", "错", "是", "否",
-            "√", "✓", "✔", "☑", "×", "✗", "✖", "true", "false", "t", "f" -> true
-            else -> false
-        }
-    }
 }

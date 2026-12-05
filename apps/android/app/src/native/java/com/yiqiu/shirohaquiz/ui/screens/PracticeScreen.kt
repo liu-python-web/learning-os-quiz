@@ -100,6 +100,8 @@ import com.yiqiu.shirohaquiz.importer.model.ClozeSupport
 import com.yiqiu.shirohaquiz.importer.model.MultiBlankSupport
 import com.yiqiu.shirohaquiz.importer.parser.AnswerTokenParser
 import com.yiqiu.shirohaquiz.importer.model.Option
+import com.yiqiu.shirohaquiz.importer.model.judgeOptionKey
+import com.yiqiu.shirohaquiz.importer.model.withJudgeOptions
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.state.QuestionCheckResult
@@ -3847,17 +3849,18 @@ private fun practiceDisplayOptions(
     sessionSeed: Long,
     sessionKey: String
 ): List<PracticeDisplayOption> {
+    val choices = question.withJudgeOptions().options
     val canShuffle = shuffleEnabled &&
         (question.type == QuestionType.SINGLE || question.type == QuestionType.MULTIPLE) &&
-        question.options.size > 1
+        choices.size > 1
     val orderedOptions = if (canShuffle) {
         val seedSource = "$sessionKey|${question.number}|${question.question}"
         val seed = sessionSeed xor seedSource.hashCode().toLong()
-        question.options.toMutableList().also { options ->
+        choices.toMutableList().also { options ->
             java.util.Collections.shuffle(options, java.util.Random(seed))
         }
     } else {
-        question.options
+        choices
     }
     return orderedOptions.mapIndexed { index, option ->
         PracticeDisplayOption(
@@ -3884,13 +3887,7 @@ private fun practiceAnswersForDisplay(
 
 private fun optionCorrectAnswersForDisplay(question: Question): List<String> {
     if (question.type != QuestionType.JUDGE) return question.answer
-    return question.answer.mapNotNull { answer ->
-        when (answer.trim().uppercase()) {
-            "正确", "对", "是", "TRUE", "T", "√", "A" -> "A"
-            "错误", "错", "否", "FALSE", "F", "×", "X", "B" -> "B"
-            else -> null
-        }
-    }.distinct()
+    return question.answer.mapNotNull(question::judgeOptionKey).distinct()
 }
 
 private fun practiceQuestionForDisplay(
