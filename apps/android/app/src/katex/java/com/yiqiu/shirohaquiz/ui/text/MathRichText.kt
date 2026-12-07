@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -143,14 +144,16 @@ private fun MathWebText(
     val colorArgb = resolvedColor.toArgb()
     val clampedLines = if (maxLines in 1..Int.MAX_VALUE - 1) maxLines else 0
 
-    val renderStyle = remember(fontSizeDp, lineHeightDp, colorArgb, weightValue, alignSpec, clampedLines) {
+    val serifProse = style.fontFamily == FontFamily.Serif
+    val renderStyle = remember(fontSizeDp, lineHeightDp, colorArgb, weightValue, alignSpec, clampedLines, serifProse) {
         MathRenderStyle(
             fontSizePx = fontSizeDp,
             lineHeightPx = lineHeightDp,
             colorArgb = colorArgb,
             fontWeight = weightValue,
             textAlign = alignSpec,
-            maxLines = clampedLines
+            maxLines = clampedLines,
+            serifProse = serifProse
         )
     }
 

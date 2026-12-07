@@ -9,7 +9,8 @@ internal data class MathRenderStyle(
     val colorArgb: Int,
     val fontWeight: Int,
     val textAlign: String,
-    val maxLines: Int = 0
+    val maxLines: Int = 0,
+    val serifProse: Boolean = false
 )
 
 internal data class MathRenderLayout(
@@ -45,6 +46,7 @@ internal object MathRenderPayload {
         builder.append("\"color\":\"").append(colorToCss(style.colorArgb)).append("\",")
         builder.append("\"fontWeight\":\"").append(style.fontWeight).append("\",")
         builder.append("\"textAlign\":\"").append(escapeJson(style.textAlign)).append('"').append(',')
+        builder.append("\"serifProse\":").append(style.serifProse).append(',')
         builder.append("\"maxLines\":").append(style.maxLines)
         builder.append("},")
 

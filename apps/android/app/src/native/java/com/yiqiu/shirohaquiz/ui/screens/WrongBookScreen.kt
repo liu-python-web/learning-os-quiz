@@ -114,6 +114,7 @@ fun WrongBookScreen(
     }
     var selectedScopeKey by rememberSaveable { mutableStateOf(initialScopeKey) }
     var showScopeDialog by remember { mutableStateOf(false) }
+    var selectedChapter by rememberSaveable(selectedScopeKey) { mutableStateOf<String?>(null) }
     var filter by remember {
         mutableStateOf(
             if (rememberWrongBookState) {
@@ -185,9 +186,22 @@ fun WrongBookScreen(
     val scopeLabel = selectedBank?.name ?: "全部题库"
     val isSingleBankScope = selectedBank != null
 
+    val wrongBookChapters = remember(wrongBook, banks, isSingleBankScope) {
+        val bankPaths = banks.associate { it.id to "${it.groupName} · ${it.name}" }
+        wrongBook.associate { entry ->
+            val category = entry.question.category.trim()
+            val label = chapterLabel(category)
+            wrongBookChapterKey(entry) to if (!isSingleBankScope && category.isNotEmpty()) {
+                "$label · ${bankPaths[entry.bankId] ?: entry.bankName}"
+            } else label
+        }
+    }
+    val chapterEntries = remember(wrongBook, selectedChapter) {
+        wrongBook.filter { selectedChapter == null || wrongBookChapterKey(it) == selectedChapter }
+    }
     val advancedReviewSettingsEnabled = QuizRepository.wrongBookAdvancedReviewSettingsEnabled
-    val masteryFilteredEntries = remember(wrongBook, filter) {
-        wrongBook.filterBy(filter)
+    val masteryFilteredEntries = remember(chapterEntries, filter) {
+        chapterEntries.filterBy(filter)
     }
     val availableTypes = remember(masteryFilteredEntries) {
         QuestionType.entries.filter { type -> masteryFilteredEntries.any { it.question.type == type } }
@@ -213,12 +227,12 @@ fun WrongBookScreen(
     val notMasteredCount = wrongBook.count { it.status != WrongStatus.MASTERED.label }
     val masteredCount = wrongBook.count { it.status == WrongStatus.MASTERED.label }
     val smartReviewEnabled = QuizRepository.wrongBookSmartReviewEnabled
-    val smartReviewEntries = remember(wrongBook, smartReviewEnabled) {
+    val smartReviewEntries = remember(chapterEntries, smartReviewEnabled) {
         if (!smartReviewEnabled) {
             emptyList()
         } else {
             val now = System.currentTimeMillis()
-            wrongBook
+            chapterEntries
                 .filterNot { QuizRepository.isQuestionSlashed(it.bankId, it.question) }
                 .filter { entry -> isWrongEntryDueForPageReview(entry, now) }
                 .sortedWith(
@@ -405,6 +419,15 @@ fun WrongBookScreen(
                 }
             }
 
+            Spacer(Modifier.height(8.dp))
+            PracticeFilterChoice(
+                name = "章节",
+                selected = selectedChapter,
+                values = wrongBookChapters.keys.toList(),
+                label = { wrongBookChapters[it] ?: "当前章节" },
+                onSelect = { selectedChapter = it },
+                allLabel = "全部章节"
+            )
             if (wrongBook.isEmpty()) {
                 Spacer(Modifier.height(14.dp))
                 NoticeCard("当前题库暂无错题。可以切换到其他题库或全部题库。")
@@ -961,6 +984,11 @@ private fun isSuspiciousWrongQuestionNumber(number: String): Boolean {
     val numericParts = Regex("""\d+""").findAll(compact).count()
     val dashCount = compact.count { it == '-' || it == '－' || it == '—' || it == '–' }
     return numericParts >= 4 && dashCount >= 3
+}
+
+internal fun wrongBookChapterKey(entry: WrongQuestionEntry): String {
+    val category = entry.question.category.trim()
+    return if (category.isEmpty()) "" else "${entry.bankId.length}:${entry.bankId}$category"
 }
 
 private fun List<WrongQuestionEntry>.filterBy(filter: WrongBookFilter): List<WrongQuestionEntry> {

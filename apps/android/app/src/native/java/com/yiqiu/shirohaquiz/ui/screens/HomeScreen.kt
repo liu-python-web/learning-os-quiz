@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -25,6 +26,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
@@ -45,6 +51,8 @@ fun HomeScreen(
     onOpenFavorites: () -> Unit,
     onOpenRecords: () -> Unit
 ) {
+    val context = LocalContext.current
+    var showPracticeSettings by rememberSaveable { mutableStateOf(false) }
     val activePractice = QuizRepository.practiceQuestions.isNotEmpty()
     val activeExam = QuizRepository.examQuestions.isNotEmpty() && !QuizRepository.examFinished
     val banks = QuizRepository.banks.toList()
@@ -64,6 +72,30 @@ fun HomeScreen(
         QuizRepository.wrongBookActiveCount()
     }
 
+    if (showPracticeSettings) {
+        AlertDialog(
+            onDismissRequest = { showPracticeSettings = false },
+            title = { Text("练习设置") },
+            text = {
+                PreferenceSwitchRow(
+                    title = "背题模式",
+                    desc = "下次新开练习时直接查看答案与解析，不提交、不评分。",
+                    checked = QuizRepository.practiceReciteModeEnabled,
+                    onCheckedChange = { QuizRepository.setPracticeReciteModeEnabled(context, it) }
+                )
+            },
+            confirmButton = { TextButton(onClick = { showPracticeSettings = false }) { Text("完成") } },
+            dismissButton = {
+                if (!activePractice && recentBank != null) {
+                    TextButton(onClick = {
+                        showPracticeSettings = false
+                        onGoPractice()
+                    }) { Text("自选练习") }
+                }
+            }
+        )
+    }
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -79,18 +111,18 @@ fun HomeScreen(
             } else if (activeExam) {
                 Text("模考进行中", style = MaterialTheme.typography.titleLarge)
                 HomePrimary("继续模考", onGoExam)
-                if (recentBank != null) TextButton(onClick = onGoPractice, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("练习设置")
-                }
             } else if (recentBank != null) {
                 Text(recentBank.name, style = MaterialTheme.typography.titleLarge)
                 HomePrimary("开始练习") { onStartBank(recentBank.id) }
-                TextButton(onClick = onGoPractice, modifier = Modifier.heightIn(min = 48.dp)) { Text("练习设置") }
             } else {
                 Text("准备好第一份题库了吗？", style = MaterialTheme.typography.titleLarge)
                 Text("导入一道题或一份题库，就可以开始练习。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 HomePrimary("导入题库", onGoImport)
             }
+            TextButton(
+                onClick = { showPracticeSettings = true },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text("练习设置") }
         }
         HorizontalDivider()
         if (dueCount > 0) {

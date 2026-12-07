@@ -2,7 +2,6 @@ package com.yiqiu.shirohaquiz.ui.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -17,8 +16,6 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -193,9 +190,8 @@ internal fun ShirohaAppShell(
         navigateBack()
     }
     ExamSessionClock()
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
         val root = currentTab in rootTabs
-        val useSideNavigation = root && QuizRepository.tabletSideNavigationEnabled && maxWidth >= 600.dp && maxHeight >= 480.dp
         Scaffold(bottomBar = {
             if (root) {
                 Column {
@@ -207,7 +203,7 @@ internal fun ShirohaAppShell(
                     }
                     WebDavTaskCapsule(visible = true, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         onOpen = { navigateTo(MainTab.CloudBackup) })
-                    if (!useSideNavigation) NavigationBar {
+                    NavigationBar {
                         rootTabs.forEach { tab ->
                             NavigationBarItem(
                                 selected = currentTab == tab,
@@ -221,16 +217,6 @@ internal fun ShirohaAppShell(
             }
         }) { innerPadding ->
             Row(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding).imePadding()) {
-                if (useSideNavigation) NavigationRail {
-                    rootTabs.forEach { tab ->
-                        NavigationRailItem(
-                            selected = currentTab == tab,
-                            onClick = { if (currentTab != tab) navigateRoot(tab) },
-                            icon = { Icon(requireNotNull(tab.icon), contentDescription = null) },
-                            label = { Text(tab.title) }
-                        )
-                    }
-                }
                 Box(Modifier.weight(1f).fillMaxSize()) {
                     val route = currentRoute()
                     val stateKey = if (route.tab == MainTab.Practice || route.tab == MainTab.PracticeQuickEdit) {

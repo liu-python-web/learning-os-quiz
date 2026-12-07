@@ -2,6 +2,7 @@ package com.yiqiu.shirohaquiz.ui.screens
 
 import android.content.Context
 import android.net.ConnectivityManager
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Button
 import androidx.compose.runtime.DisposableEffect
 import com.yiqiu.shirohaquiz.ui.components.StudySessionArrow
@@ -93,6 +94,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -172,7 +174,7 @@ internal fun PracticeScreen(
     val practiceQuestions = QuizRepository.activePracticeQuestions()
     val question = QuizRepository.currentPracticeQuestion()
     val result = QuizRepository.practiceLastResult
-    val isReciteMode = QuizRepository.practiceReciteModeEnabled
+    val isReciteMode = QuizRepository.isPracticeReciteMode
     val slashedVersion = QuizRepository.slashedQuestions.joinToString("|") { "${it.bankId}:${it.questionKey}" }
     val practiceCandidateQuestions = remember(practiceScopeKey, QuizRepository.banks.toList(), slashedVersion) {
         QuizRepository.activePracticePoolQuestions()
@@ -342,7 +344,7 @@ internal fun PracticeScreen(
     var isPracticeProgressExpanded by rememberSaveable(QuizRepository.practiceOptionShuffleSeed) { mutableStateOf(false) }
     var showPracticeAnswerSheet by rememberSaveable(QuizRepository.practiceOptionShuffleSeed) { mutableStateOf(false) }
     val practiceAnsweredCount = QuizRepository.practiceAnsweredCount()
-    val practiceAutoScoredAnsweredCount = QuizRepository.practiceAutoScoredAnsweredCount()
+    val practiceScoredAnsweredCount = QuizRepository.practiceScoredAnsweredCount()
     val practiceCorrectCount = QuizRepository.practiceCorrectCount()
     val screenScrollState = rememberScrollState()
     LaunchedEffect(isPracticeRunning, practiceScopeKey) {
@@ -1012,7 +1014,7 @@ internal fun PracticeScreen(
                 PracticeProgressCard(
                     total = if (isBatchPractice) batchGroupTotal else practiceQuestions.size,
                     answered = if (isBatchBeforeSubmit) batchDraftAnsweredCount else if (isBatchSubmitted) QuizRepository.practiceCurrentBatchSubmittedCount() else practiceAnsweredCount,
-                    scoredAnswered = if (isBatchSubmitted) QuizRepository.practiceCurrentBatchAutoScoredSubmittedCount() else practiceAutoScoredAnsweredCount,
+                    scoredAnswered = if (isBatchSubmitted) QuizRepository.practiceCurrentBatchScoredSubmittedCount() else practiceScoredAnsweredCount,
                     correct = if (isBatchSubmitted) QuizRepository.practiceCurrentBatchCorrectCount() else practiceCorrectCount,
                     batchBeforeSubmit = isBatchBeforeSubmit,
                     batchSubmitted = isBatchSubmitted,
@@ -1043,7 +1045,7 @@ internal fun PracticeScreen(
                 PracticeCompletionCard(
                     total = practiceQuestions.size,
                     answered = QuizRepository.practiceAnsweredCount(),
-                    scoredAnswered = QuizRepository.practiceAutoScoredAnsweredCount(),
+                    scoredAnswered = QuizRepository.practiceScoredAnsweredCount(),
                     correct = QuizRepository.practiceCorrectCount(),
                     onRestart = {
                         QuizRepository.completePracticeSession()
@@ -1109,6 +1111,7 @@ internal fun PracticeScreen(
                     Modifier
                 }).questionInkLayer(questionInk, "stem"),
                 style = MaterialTheme.typography.titleLarge.copy(
+                    fontFamily = FontFamily.Serif,
                     fontSize = QuizRepository.questionFontSizeSp().sp,
                     lineHeight = QuizRepository.questionLineHeightSp().sp
                 ),
@@ -1285,11 +1288,13 @@ internal fun PracticeScreen(
                 }
                 Spacer(Modifier.height(16.dp))
                 if (!isReciteMode && effectiveResult != null) {
-                    if (effectiveResult.autoScored) {
+                    if (savedResult?.selfAssessment != null) {
+                        AnswerResultCapsule(correct = savedResult.selfAssessment, selfAssessed = true)
+                    } else if (effectiveResult.autoScored) {
                         AnswerResultCapsule(correct = effectiveResult.correct)
                     } else {
                         SubjectiveSubmittedCapsule(
-                            label = if (!hasLocalReferenceAnswer && question.type != QuestionType.SHORT) "已提交 · 无可靠标准答案" else "已提交作答"
+                            label = if (!hasLocalReferenceAnswer && question.type != QuestionType.SHORT) "已提交 · 无可靠标准答案" else if (question.type == QuestionType.SHORT) "已提交 · 未评" else "已提交作答"
                         )
                     }
                     Spacer(Modifier.height(8.dp))
@@ -1301,6 +1306,30 @@ internal fun PracticeScreen(
                 }
                 NoticeCard("$answerLabel：\n$answerText", warning = false, renderMath = true)
                 QuestionImagesBlock(question.imagesAt("answer"))
+                if (!isReciteMode && question.type == QuestionType.SHORT &&
+                    savedResult?.userAnswer?.any { it.isNotBlank() } == true
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = savedResult.selfAssessment == true,
+                            onClick = { QuizRepository.assessCurrentShortAnswer(true) },
+                            label = { Text("我答对了") },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                        FilterChip(
+                            selected = savedResult.selfAssessment == false,
+                            onClick = { QuizRepository.assessCurrentShortAnswer(false) },
+                            label = { Text("我答错了") },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                    if (savedResult.selfAssessment != null) {
+                        TextButton(
+                            onClick = { QuizRepository.assessCurrentShortAnswer(null) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) { Text("清除自评") }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 var analysisExpanded by rememberSaveable(currentSessionKey) { mutableStateOf(true) }
                 TextButton(
@@ -1320,7 +1349,7 @@ internal fun PracticeScreen(
                             ?.let { practiceAnalysisForDisplay(it, displayOptions) }
                             ?.let(::formatAnalysisForDisplay)
                             ?: "暂无解析",
-                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Serif, lineHeight = 23.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     QuestionImagesBlock(question.imagesAt("analysis"))
@@ -1463,7 +1492,7 @@ internal fun PracticeScreen(
                         isBatchBeforeSubmit && QuizRepository.isPracticeDraftAnswered(index) -> PracticeAnswerSheetStatus.ANSWERED
                         isBatchBeforeSubmit -> PracticeAnswerSheetStatus.UNANSWERED
                         submittedResult == null -> PracticeAnswerSheetStatus.UNANSWERED
-                        !submittedResult.autoScored -> PracticeAnswerSheetStatus.PENDING_REVIEW
+                        !submittedResult.isScored -> PracticeAnswerSheetStatus.PENDING_REVIEW
                         submittedResult.correct -> PracticeAnswerSheetStatus.CORRECT
                         else -> PracticeAnswerSheetStatus.INCORRECT
                     }
@@ -2408,7 +2437,7 @@ private fun PracticeCompletionCard(
                     text = if (scoredAnswered == answered) {
                         "共 $total 题 · 已提交 $answered 题 · 正确 $correct 题 · 正确率 $accuracy%"
                     } else {
-                        "共 $total 题 · 已提交 $answered 题 · 自动判分 $scoredAnswered 题 · 正确率 $accuracy%"
+                        "共 $total 题 · 已提交 $answered 题 · 已评 $scoredAnswered 题 · 正确率 $accuracy%"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2501,7 +2530,7 @@ private fun SubjectiveAnswerEditor(
             )
         )
         Text(
-            text = if (isShortAnswer) "简答题提交后只展示参考答案和解析，不自动判分。" else "填空题提交后会与参考答案自动比对。",
+            text = if (isShortAnswer) "回车可换行。点击提交后查看参考答案和解析，可自行评价。" else "填空题提交后会与参考答案自动比对。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -2543,10 +2572,12 @@ private fun SubjectiveSubmittedCapsule(label: String = "已提交作答") {
 }
 
 @Composable
-private fun AnswerResultCapsule(correct: Boolean) {
+private fun AnswerResultCapsule(correct: Boolean, selfAssessed: Boolean = false) {
     val accent = if (correct) ShirohaColors.StateSuccess else ShirohaColors.StateDanger
     val background = if (correct) ShirohaColors.StateSuccessSoft else ShirohaColors.StateDangerSoft
-    val text = if (correct) "回答正确" else "回答错误"
+    val text = if (selfAssessed) {
+        if (correct) "自评正确" else "自评错误"
+    } else if (correct) "回答正确" else "回答错误"
     Surface(
         modifier = Modifier.clearAndSetSemantics {
             contentDescription = text
@@ -2654,7 +2685,7 @@ private fun PracticeProgressCard(
                             text = if (scoredAnswered == answered) {
                                 "已提交 $answered / $total 题 · 正确率 $accuracy%"
                             } else {
-                                "已提交 $answered / $total 题 · 自动判分 $scoredAnswered 题 · 正确率 $accuracy%"
+                                "已提交 $answered / $total 题 · 已评 $scoredAnswered 题 · 正确率 $accuracy%"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

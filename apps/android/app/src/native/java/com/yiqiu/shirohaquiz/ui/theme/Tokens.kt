@@ -71,7 +71,7 @@ object ShirohaColors {
         get() = if (isDarkMode) Color(0xFF25324F) else Color(0xFFF3F5FA)
 
     val StateSuccess: Color
-        get() = if (isDarkMode) Color(0xFF5FE3A2) else Color(0xFF17B26A)
+        get() = if (isDarkMode) Color(0xFF5FE3A2) else Color(0xFF14643F)
     val StateSuccessSoft: Color
         get() = if (isDarkMode) Color(0xFF123A2A) else Color(0xFFDDF7EA)
     val StateWarning: Color
@@ -79,7 +79,7 @@ object ShirohaColors {
     val StateWarningSoft: Color
         get() = if (isDarkMode) Color(0xFF3B2B12) else Color(0xFFFFF7E8)
     val StateDanger: Color
-        get() = if (isDarkMode) Color(0xFFFF8A80) else Color(0xFFF04438)
+        get() = if (isDarkMode) Color(0xFFFF8A80) else Color(0xFFA82C26)
     val StateDangerSoft: Color
         get() = if (isDarkMode) Color(0xFF3B1E24) else Color(0xFFFEECEC)
 }

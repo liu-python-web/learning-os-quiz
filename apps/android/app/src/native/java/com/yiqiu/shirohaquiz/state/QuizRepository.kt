@@ -24,7 +24,6 @@ import com.yiqiu.shirohaquiz.importer.model.withJudgeOptions
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionImage
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
-import com.yiqiu.shirohaquiz.util.LauncherIconSwitcher
 import com.yiqiu.shirohaquiz.util.SafeZipReader
 import com.yiqiu.shirohaquiz.security.AiApiKeyStore
 import com.yiqiu.shirohaquiz.security.AiKeyConfiguration
@@ -81,7 +80,10 @@ data class WrongQuestionEntry(
     val status: String = WrongStatus.REVIEWING.label,
     val lastReviewedAt: Long? = null,
     val nextReviewAt: Long? = null,
-    val reviewLevel: Int = 0
+    val reviewLevel: Int = 0,
+    // Only live attempts can be changed. Counts are persisted through the existing backup model.
+    internal val pendingSelfAssessmentKeys: Set<String> = emptySet(),
+    internal val createdByPendingSelfAssessment: Boolean = false
 )
 
 data class SlashedQuestionEntry(
@@ -125,8 +127,11 @@ data class StudyQuestionResult(
     val maxScore: Double? = null,
     val autoScored: Boolean = true,
     val sourceBankId: String? = null,
-    val sourceBankName: String? = null
-)
+    val sourceBankName: String? = null,
+    val selfAssessment: Boolean? = null
+) {
+    val isScored: Boolean get() = autoScored || selfAssessment != null
+}
 
 data class PracticeQuestionSource(
     val bankId: String,
@@ -152,7 +157,10 @@ data class StudyRecord(
     val questionResults: List<StudyQuestionResult> = emptyList(),
     val scopeType: String? = null,
     val scopeName: String? = null
-)
+) {
+    val unscoredPracticeCount: Int
+        get() = if (source.contains("考试")) 0 else questionResults.count { !it.isScored }
+}
 
 data class QuestionCheckResult(
     val question: Question,
@@ -162,6 +170,10 @@ data class QuestionCheckResult(
     val answerText: String,
     val autoScored: Boolean = true
 )
+
+enum class ThemeAccent(val label: String) {
+    BRAND("品牌蓝"), TEAL("墨青"), PLUM("梅紫")
+}
 
 object QuizRepository {
     data class JsonImportPreview(
@@ -234,6 +246,7 @@ object QuizRepository {
     private const val KEY_EXAM_PREFERRED_TYPE_COUNTS = "exam_preferred_type_counts"
     private const val KEY_EXAM_PREFERRED_TYPE_SCORES = "exam_preferred_type_scores"
     private const val KEY_STARTUP_SPLASH_ENABLED = "startup_splash_enabled"
+    private const val KEY_THEME_ACCENT = "theme_accent"
     private const val KEY_DARK_THEME_ENABLED = "dark_theme_enabled"
     private const val KEY_CARD_ANIMATION_ENABLED = "card_animation_enabled"
     private const val KEY_SHIROHA_MODE_ENABLED = "shiroha_mode_enabled"
@@ -367,9 +380,8 @@ object QuizRepository {
         private set
     var cardAnimationEnabled by mutableStateOf(true)
         private set
-    var shirohaModeEnabled by mutableStateOf(false)
-        private set
-    var tabletSideNavigationEnabled by mutableStateOf(false)
+    const val shirohaModeEnabled = false
+    var themeAccent by mutableStateOf(ThemeAccent.BRAND)
         private set
     var phoneInkAnnotationsEnabled by mutableStateOf(false)
         private set
@@ -416,6 +428,9 @@ object QuizRepository {
     private val practiceQuestionBankIds = mutableStateMapOf<String, String>()
     private var practiceQuestionSessionKeys by mutableStateOf<List<String>>(emptyList())
     private var practiceStartedAt by mutableStateOf<Long?>(null)
+    private var practiceSessionReciteMode by mutableStateOf(false)
+    val isPracticeReciteMode: Boolean get() =
+        if (practiceQuestions.isEmpty()) practiceReciteModeEnabled else practiceSessionReciteMode
     private var practiceSessionScopeType: String? = null
     private var practiceSessionScopeName: String? = null
     private var practiceSequentialBankId: String? = null
@@ -614,8 +629,12 @@ object QuizRepository {
         startupSplashEnabled = prefs.getBoolean(KEY_STARTUP_SPLASH_ENABLED, true)
         darkThemeEnabled = prefs.getBoolean(KEY_DARK_THEME_ENABLED, false)
         cardAnimationEnabled = prefs.getBoolean(KEY_CARD_ANIMATION_ENABLED, true)
-        shirohaModeEnabled = prefs.getBoolean(KEY_SHIROHA_MODE_ENABLED, false)
-        tabletSideNavigationEnabled = prefs.getBoolean(KEY_TABLET_SIDE_NAVIGATION_ENABLED, false)
+        themeAccent = ThemeAccent.entries.firstOrNull {
+            it.name == prefs.getString(KEY_THEME_ACCENT, null)
+        } ?: ThemeAccent.BRAND
+        if (prefs.contains(KEY_SHIROHA_MODE_ENABLED) || prefs.contains(KEY_TABLET_SIDE_NAVIGATION_ENABLED)) {
+            prefs.edit().remove(KEY_SHIROHA_MODE_ENABLED).remove(KEY_TABLET_SIDE_NAVIGATION_ENABLED).apply()
+        }
         phoneInkAnnotationsEnabled = prefs.getBoolean(KEY_PHONE_INK_ANNOTATIONS_ENABLED, false)
         questionFontSizeMode = normalizeReadingSizeMode(prefs.getString(KEY_QUESTION_FONT_SIZE_MODE, "standard"))
         optionFontSizeMode = normalizeReadingSizeMode(prefs.getString(KEY_OPTION_FONT_SIZE_MODE, "standard"))
@@ -1323,6 +1342,8 @@ object QuizRepository {
         } else {
             filteredItems.take(count)
         }
+        commitSelfAssessmentContributions()
+        practiceSessionReciteMode = practiceReciteModeEnabled
         practiceQuestions = selectedItems.map { it.question }
         practiceQuestionSessionKeys = buildPracticeSessionKeys(selectedItems)
         practiceSourceLabel = sourceLabel.ifBlank { currentPracticeScopeLabel() }
@@ -1896,15 +1917,17 @@ object QuizRepository {
         val question = currentPracticeQuestion()
         val normalizedAnswer = if (question?.type == QuestionType.CLOZE) {
             ClozeSupport.padAnswers(answer, question.clozeItems.size)
+        } else if (question?.type == QuestionType.SHORT) {
+            answer.map(::normalizeJsonMultilineText)
         } else if (question != null && MultiBlankSupport.hasStructuredAnswers(question)) {
             MultiBlankSupport.padUserAnswers(answer, question.blankAnswers.size)
         } else {
             answer.map { it.trim() }.filter { it.isNotBlank() }
         }
         selectedAnswer = normalizedAnswer
-        if (practiceMode == PRACTICE_MODE_BATCH && !practiceBatchSubmitted) {
+        if ((practiceMode == PRACTICE_MODE_BATCH && !practiceBatchSubmitted) || question?.type == QuestionType.SHORT) {
             val sessionKey = currentPracticeSessionKey()
-            if (question != null && sessionKey != null) {
+            if (question != null && sessionKey != null && !practiceAnswerResults.containsKey(sessionKey)) {
                 if (normalizedAnswer.none { it.isNotBlank() }) {
                     practiceDraftAnswers.remove(sessionKey)
                 } else {
@@ -2168,16 +2191,9 @@ object QuizRepository {
         persist()
     }
 
-    fun setShirohaModeEnabled(context: Context, enabled: Boolean) {
+    fun setThemeAccent(context: Context, accent: ThemeAccent) {
         appContext = context.applicationContext
-        shirohaModeEnabled = enabled
-        persist()
-        LauncherIconSwitcher.applyShirohaMode(context, enabled)
-    }
-
-    fun setTabletSideNavigationEnabled(context: Context, enabled: Boolean) {
-        appContext = context.applicationContext
-        tabletSideNavigationEnabled = enabled
+        themeAccent = accent
         persist()
     }
 
@@ -2329,12 +2345,59 @@ object QuizRepository {
         return com.yiqiu.shirohaquiz.ai.AiEndpointPolicy.isConfigured(aiApiBaseUrl, aiApiKey, aiModelName)
     }
 
+    fun assessCurrentShortAnswer(correct: Boolean?): Boolean {
+        if (isPracticeReciteMode) return false
+        val sessionKey = currentPracticeSessionKey() ?: return false
+        val submitted = practiceAnswerResults[sessionKey] ?: return false
+        if (submitted.question.type != QuestionType.SHORT || submitted.userAnswer.none { it.isNotBlank() }) return false
+        if (submitted.selfAssessment == correct) return true
+
+        val sourceBankId = submitted.sourceBankId
+        if (sourceBankId != null) {
+            val wrongIndex = wrongBook.indexOfFirst {
+                it.bankId == sourceBankId && it.question.id == submitted.question.id
+            }
+            val wrong = wrongBook.getOrNull(wrongIndex)
+            if (correct == false && wrong != null) {
+                // Keep the scheduling and evidence of an independent existing wrong answer.
+                wrongBook[wrongIndex] = wrong.copy(
+                    wrongCount = wrong.wrongCount + 1,
+                    pendingSelfAssessmentKeys = wrong.pendingSelfAssessmentKeys + sessionKey
+                )
+            } else if (correct == false) {
+                val bank = banks.firstOrNull { it.id == sourceBankId }
+                addWrongQuestion(bank, submitted.question, submitted.userAnswer, currentPracticeWrongSource(), sessionKey)
+            } else if (wrong != null && sessionKey in wrong.pendingSelfAssessmentKeys) {
+                if (wrong.wrongCount <= 1 && wrong.createdByPendingSelfAssessment) wrongBook.removeAt(wrongIndex)
+                else wrongBook[wrongIndex] = wrong.copy(
+                    wrongCount = (wrong.wrongCount - 1).coerceAtLeast(0),
+                    pendingSelfAssessmentKeys = wrong.pendingSelfAssessmentKeys - sessionKey
+                )
+            }
+        }
+        practiceAnswerResults[sessionKey] = submitted.copy(correct = correct == true, selfAssessment = correct)
+        practiceSessionResults[sessionKey] = correct == true
+        persist()
+        return true
+    }
+
+    private fun commitSelfAssessmentContributions() {
+        for (index in wrongBook.indices) {
+            val entry = wrongBook[index]
+            if (entry.pendingSelfAssessmentKeys.isNotEmpty()) {
+                wrongBook[index] = entry.copy(pendingSelfAssessmentKeys = emptySet(), createdByPendingSelfAssessment = false)
+            }
+        }
+    }
+
     fun submitPracticeQuestion(
         temporaryReferenceAnswer: List<String>? = null,
         temporaryReferenceAnswerText: String? = null
     ): QuestionCheckResult? {
-        if (practiceMode == PRACTICE_MODE_BATCH && !practiceBatchSubmitted) return null
+        if (isPracticeReciteMode || (practiceMode == PRACTICE_MODE_BATCH && !practiceBatchSubmitted)) return null
         val question = currentPracticeQuestion() ?: return null
+        val sessionKey = currentPracticeSessionKey() ?: return null
+        if (question.type == QuestionType.SHORT && practiceAnswerResults.containsKey(sessionKey)) return null
         val result = evaluateQuestion(
             question = question,
             userAnswer = selectedAnswer,
@@ -2342,7 +2405,6 @@ object QuizRepository {
             temporaryReferenceAnswerText = temporaryReferenceAnswerText,
             skipAutoScoreWhenReferenceMissing = aiMissingAnswerReferenceEnabled
         )
-        val sessionKey = currentPracticeSessionKey() ?: return null
         val bank = currentPracticeSourceBank()
         practiceLastResult = result
         practiceSessionResults[sessionKey] = result.correct
@@ -2353,8 +2415,8 @@ object QuizRepository {
             correct = result.correct,
             answerText = if (temporaryReferenceAnswer != null) "AI 临时参考答案" else result.answerText,
             autoScored = result.autoScored,
-            sourceBankId = bank?.id,
-            sourceBankName = bank?.name
+            sourceBankId = practiceQuestionBankIds[sessionKey] ?: bank?.id,
+            sourceBankName = bank?.name ?: wrongBook.firstOrNull { it.bankId == practiceQuestionBankIds[sessionKey] }?.bankName
         )
 
         // AI 临时答案只用于当前练习会话判定，不写回题库，也不据此改动错题本。
@@ -2378,7 +2440,7 @@ object QuizRepository {
         temporaryReferenceAnswers: Map<String, List<String>> = emptyMap(),
         temporaryReferenceAnswerTexts: Map<String, String> = emptyMap()
     ): Boolean {
-        if (practiceMode != PRACTICE_MODE_BATCH || practiceQuestions.isEmpty() || practiceBatchSubmitted) return false
+        if (isPracticeReciteMode || practiceMode != PRACTICE_MODE_BATCH || practiceQuestions.isEmpty() || practiceBatchSubmitted) return false
         practiceCurrentBatchIndexes().forEach { index ->
             val question = practiceQuestions.getOrNull(index) ?: return@forEach
             val sessionKey = practiceSessionKeyAt(index) ?: return@forEach
@@ -2400,8 +2462,8 @@ object QuizRepository {
                 correct = result.correct,
                 answerText = if (temporaryAnswer != null) "AI 临时参考答案" else result.answerText,
                 autoScored = result.autoScored,
-                sourceBankId = bank?.id,
-                sourceBankName = bank?.name
+                sourceBankId = practiceQuestionBankIds[sessionKey] ?: bank?.id,
+                sourceBankName = bank?.name ?: wrongBook.firstOrNull { it.bankId == practiceQuestionBankIds[sessionKey] }?.bankName
             )
             if (temporaryAnswer == null) {
                 if (result.autoScored && result.correct) {
@@ -2430,7 +2492,7 @@ object QuizRepository {
     }
 
     fun practiceResultCorrectAt(index: Int): Boolean? {
-        return practiceSessionKeyAt(index)?.let { key -> practiceAnswerResults[key]?.correct }
+        return practiceSessionKeyAt(index)?.let { key -> practiceAnswerResults[key]?.takeIf { it.isScored }?.correct }
     }
 
     fun practiceDraftAnsweredCount(): Int {
@@ -2442,14 +2504,14 @@ object QuizRepository {
         return practiceCurrentBatchIndexes().count { index -> practiceSessionKeyAt(index)?.let(practiceAnswerResults::containsKey) == true }
     }
 
-    fun practiceCurrentBatchAutoScoredSubmittedCount(): Int {
-        return practiceCurrentBatchIndexes().count { index -> practiceSessionKeyAt(index)?.let { practiceAnswerResults[it]?.autoScored == true } == true }
+    fun practiceCurrentBatchScoredSubmittedCount(): Int {
+        return practiceCurrentBatchIndexes().count { index -> practiceSessionKeyAt(index)?.let { practiceAnswerResults[it]?.isScored == true } == true }
     }
 
     fun practiceCurrentBatchCorrectCount(): Int {
         return practiceCurrentBatchIndexes().count { index ->
             val result = practiceSessionKeyAt(index)?.let { practiceAnswerResults[it] }
-            result?.autoScored == true && result.correct
+            result?.isScored == true && result.correct
         }
     }
 
@@ -2458,7 +2520,7 @@ object QuizRepository {
         return indexes.mapNotNull { index ->
             practiceQuestions.getOrNull(index) ?: return@mapNotNull null
             val result = practiceSessionKeyAt(index)?.let { practiceAnswerResults[it] }
-            if (result?.autoScored == true && !result.correct) index else null
+            if (result?.isScored == true && !result.correct) index else null
         }
     }
 
@@ -2471,7 +2533,7 @@ object QuizRepository {
     }
 
     fun submitUnansweredPracticeQuestionsAsBlank(): Int {
-        if (practiceMode == PRACTICE_MODE_BATCH || practiceQuestions.isEmpty()) return 0
+        if (isPracticeReciteMode || practiceMode == PRACTICE_MODE_BATCH || practiceQuestions.isEmpty()) return 0
         val unsubmittedIndexes = practiceUnsubmittedQuestionIndexes()
         if (unsubmittedIndexes.isEmpty()) return 0
 
@@ -3604,7 +3666,7 @@ object QuizRepository {
             for (j in 0 until results.length()) {
                 val result = results.getJSONObject(j)
                 validateBackupFields(result, strings = listOf("answerText", "sourceBankId", "sourceBankName"),
-                    numbers = listOf("earnedScore", "maxScore"), booleans = listOf("correct", "autoScored"),
+                    numbers = listOf("earnedScore", "maxScore"), booleans = listOf("correct", "autoScored", "selfAssessment"),
                     stringArrays = listOf("userAnswer", "userBlankAnswers"))
                 validateBackupQuestion(result.getJSONObject("question"))
             }
@@ -4709,7 +4771,7 @@ object QuizRepository {
         val startedAt = practiceStartedAt ?: now
         val orderedResults = practiceQuestions.indices.mapNotNull { index -> practiceSessionKeyAt(index)?.let { practiceAnswerResults[it] } }
         if (orderedResults.isEmpty()) return
-        val correctCount = orderedResults.count { it.autoScored && it.correct }
+        val correctCount = orderedResults.count { it.isScored && it.correct }
         val involvedBankIds = practiceQuestionSessionKeys.mapNotNull { practiceQuestionBankIds[it] }.distinct()
         val isGroupSession = practiceSessionScopeType == PRACTICE_SCOPE_GROUP
         val recordBank = if (isGroupSession) null else involvedBankIds.singleOrNull()?.let { bankId -> banks.firstOrNull { it.id == bankId } }
@@ -4756,6 +4818,7 @@ object QuizRepository {
     }
 
     private fun resetPracticeState() {
+        commitSelfAssessmentContributions()
         practiceQuestions = emptyList()
         practiceSourceLabel = "当前题库"
         practiceIndex = 0
@@ -4785,8 +4848,9 @@ object QuizRepository {
         selectedAnswer = when {
             question == null -> emptyList()
             practiceMode == PRACTICE_MODE_BATCH && !practiceBatchSubmitted -> currentPracticeSessionKey()?.let { practiceDraftAnswers[it].orEmpty() }.orEmpty()
-            question != null -> currentPracticeSessionKey()?.let { practiceAnswerResults[it]?.userAnswer.orEmpty() }.orEmpty()
-            else -> emptyList()
+            else -> currentPracticeSessionKey()?.let { key ->
+                practiceAnswerResults[key]?.userAnswer ?: practiceDraftAnswers[key]
+            }.orEmpty()
         }
         practiceLastResult = if (question != null && practiceMode == PRACTICE_MODE_BATCH && practiceBatchSubmitted) {
             currentPracticeSessionKey()?.let { practiceAnswerResults[it] }?.let { result ->
@@ -4818,9 +4882,9 @@ object QuizRepository {
 
     fun practiceAnsweredCount(): Int = practiceSessionResults.size
 
-    fun practiceAutoScoredAnsweredCount(): Int = practiceAnswerResults.values.count { it.autoScored }
+    fun practiceScoredAnsweredCount(): Int = practiceAnswerResults.values.count { it.isScored }
 
-    fun practiceCorrectCount(): Int = practiceAnswerResults.values.count { it.autoScored && it.correct }
+    fun practiceCorrectCount(): Int = practiceAnswerResults.values.count { it.isScored && it.correct }
 
     private data class QuestionIdRepair(
         val original: Question,
@@ -5171,7 +5235,7 @@ object QuizRepository {
         } else if (structuredBlank) {
             MultiBlankSupport.padUserAnswers(userAnswer, question.blankAnswers.size)
         } else if (question.type == QuestionType.SHORT) {
-            userAnswer.map(::normalizeJsonAnswerText).filter { it.isNotBlank() }
+            userAnswer.map(::normalizeJsonMultilineText).filter { it.isNotBlank() }
         } else {
             userAnswer.map { it.trim() }.filter { it.isNotBlank() }
         }
@@ -5315,7 +5379,8 @@ object QuizRepository {
         bank: QuizBank?,
         question: Question,
         userAnswer: List<String>,
-        source: String
+        source: String,
+        selfAssessmentKey: String? = null
     ) {
         val bankId = bank?.id ?: return
         val bankName = bank.name
@@ -5358,7 +5423,9 @@ object QuizRepository {
                     status = WrongStatus.NOT_MASTERED.label,
                     lastReviewedAt = now,
                     nextReviewAt = nextDayStart(now),
-                    reviewLevel = 0
+                    reviewLevel = 0,
+                    pendingSelfAssessmentKeys = setOfNotNull(selfAssessmentKey),
+                    createdByPendingSelfAssessment = selfAssessmentKey != null
                 )
             )
         }
@@ -5522,7 +5589,7 @@ object QuizRepository {
     private fun bankForPracticeIndex(index: Int): QuizBank? {
         val sessionKey = practiceSessionKeyAt(index)
         val mappedBankId = sessionKey?.let { practiceQuestionBankIds[it] }
-        return mappedBankId?.let { bankId -> banks.firstOrNull { it.id == bankId } } ?: activeBank()
+        return if (mappedBankId == null) activeBank() else banks.firstOrNull { it.id == mappedBankId }
     }
 
     private fun bankForPracticeQuestion(question: Question): QuizBank? {
@@ -5773,8 +5840,7 @@ object QuizRepository {
             .putBoolean(KEY_STARTUP_SPLASH_ENABLED, startupSplashEnabled)
             .putBoolean(KEY_DARK_THEME_ENABLED, darkThemeEnabled)
             .putBoolean(KEY_CARD_ANIMATION_ENABLED, cardAnimationEnabled)
-            .putBoolean(KEY_SHIROHA_MODE_ENABLED, shirohaModeEnabled)
-            .putBoolean(KEY_TABLET_SIDE_NAVIGATION_ENABLED, tabletSideNavigationEnabled)
+            .putString(KEY_THEME_ACCENT, themeAccent.name)
             .putBoolean(KEY_PHONE_INK_ANNOTATIONS_ENABLED, phoneInkAnnotationsEnabled)
             .putString(KEY_QUESTION_FONT_SIZE_MODE, questionFontSizeMode)
             .putString(KEY_OPTION_FONT_SIZE_MODE, optionFontSizeMode)
@@ -5906,6 +5972,7 @@ object QuizRepository {
             item.put("earnedScore", result.earnedScore)
             item.put("maxScore", result.maxScore)
             item.put("autoScored", result.autoScored)
+            result.selfAssessment?.let { item.put("selfAssessment", it) }
             item.put("sourceBankId", result.sourceBankId)
             item.put("sourceBankName", result.sourceBankName)
             array.put(item)
@@ -6096,7 +6163,8 @@ object QuizRepository {
                         maxScore = if (item.has("maxScore") && !item.isNull("maxScore")) item.optDouble("maxScore") else null,
                         autoScored = item.optBoolean("autoScored", true),
                         sourceBankId = item.optString("sourceBankId").ifBlank { null },
-                        sourceBankName = item.optString("sourceBankName").ifBlank { null }
+                        sourceBankName = item.optString("sourceBankName").ifBlank { null },
+                        selfAssessment = if (question.type == QuestionType.SHORT) item.opt("selfAssessment") as? Boolean else null
                     )
                 )
             }

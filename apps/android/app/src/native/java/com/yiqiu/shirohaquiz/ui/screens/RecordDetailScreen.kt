@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,7 +86,7 @@ fun RecordDetailScreen(
     val indexedResults = remember(record.questionResults, questionFilter) {
         record.questionResults
             .mapIndexed { index, result -> index + 1 to result }
-            .filter { (_, result) -> questionFilter == RecordQuestionFilter.ALL || !result.correct }
+            .filter { (_, result) -> questionFilter == RecordQuestionFilter.ALL || result.isScored && !result.correct }
     }
 
     LazyColumn(
@@ -165,8 +166,10 @@ private fun RecordSummaryCard(
     record: StudyRecord,
     onBack: () -> Unit
 ) {
-    val wrong = (record.total - record.correct).coerceAtLeast(0)
-    val accuracy = if (record.total == 0) 0 else record.correct * 100 / record.total
+    val unscored = record.unscoredPracticeCount
+    val scored = (record.total - unscored).coerceAtLeast(0)
+    val wrong = (scored - record.correct).coerceAtLeast(0)
+    val accuracy = if (scored == 0) "—" else "${record.correct * 100 / scored}%"
     val startedAt = record.startedAt ?: record.durationSeconds?.let { record.timestamp - it * 1000L } ?: record.timestamp
 
     GlassCard {
@@ -203,7 +206,7 @@ private fun RecordSummaryCard(
         Spacer(Modifier.height(4.dp))
         Text("用时：${record.durationSeconds?.let(::formatDuration) ?: "未记录"}${if (record.autoSubmitted) " · 自动交卷" else ""}", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
-        Text("正确：${record.correct} 题 · 错误：$wrong 题 · 正确率：$accuracy%", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("正确：${record.correct} 题 · 错误：$wrong 题 · 正确率：$accuracy${if (unscored > 0) " · 未评 $unscored 题" else ""}", color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (record.totalScore != null && record.earnedScore != null) {
             Spacer(Modifier.height(4.dp))
             Text(
@@ -231,7 +234,12 @@ private fun QuestionResultCard(
                 StatusChip("第 $index 题", selected = true)
                 StatusChip(typeLabelForRecord(question.type))
             }
-            StatusChip(if (result.correct) "正确" else "错误", selected = result.correct)
+            val label = when (result.selfAssessment) {
+                true -> "自评正确"
+                false -> "自评错误"
+                null -> if (!result.autoScored) "未评" else if (result.correct) "正确" else "错误"
+            }
+            StatusChip(label, selected = result.isScored && result.correct)
         }
         result.sourceBankName?.takeIf { it.isNotBlank() }?.let { sourceBankName ->
             Spacer(Modifier.height(8.dp))
@@ -244,7 +252,7 @@ private fun QuestionResultCard(
         Spacer(Modifier.height(10.dp))
         MathText(
             text = question.question,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif),
             fontWeight = FontWeight.SemiBold
         )
         if (question.images.isNotEmpty()) {
@@ -264,31 +272,40 @@ private fun QuestionResultCard(
             }
         }
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.material3.Icon(
-                imageVector = if (result.correct) Icons.Rounded.CheckCircle else Icons.Rounded.Close,
-                contentDescription = null,
-                tint = if (result.correct) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-            )
-            Text(
-                text = if (result.correct) "本题回答正确" else "本题回答错误",
-                color = if (result.correct) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                fontWeight = FontWeight.SemiBold
-            )
+        if (result.autoScored) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.Icon(
+                    imageVector = if (result.correct) Icons.Rounded.CheckCircle else Icons.Rounded.Close,
+                    contentDescription = null,
+                    tint = if (result.correct) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                )
+                Text(
+                    text = if (result.correct) "本题回答正确" else "本题回答错误",
+                    color = if (result.correct) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(Modifier.height(8.dp))
         }
-        Spacer(Modifier.height(8.dp))
         val structuredBlank = MultiBlankSupport.hasStructuredAnswers(question)
         val shownUserBlankAnswers = result.userBlankAnswers.ifEmpty {
             if (structuredBlank) result.userAnswer else emptyList()
         }
-        MathText(
-            text = if (structuredBlank) {
-                "你的答案：\n${MultiBlankSupport.userAnswerText(shownUserBlankAnswers)}"
-            } else {
-                "你的答案：${result.userAnswer.joinToString(" / ").ifBlank { "未作答" }}"
-            },
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        if (question.type == QuestionType.SHORT) {
+            Text(
+                text = "你的作答：\n" + result.userAnswer.joinToString("\n").ifBlank { "未作答" },
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            MathText(
+                text = if (structuredBlank) {
+                    "你的答案：\n${MultiBlankSupport.userAnswerText(shownUserBlankAnswers)}"
+                } else {
+                    "你的答案：${result.userAnswer.joinToString(" / ").ifBlank { "未作答" }}"
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Spacer(Modifier.height(4.dp))
         MathText(
             text = if (structuredBlank) {
@@ -311,7 +328,7 @@ private fun QuestionResultCard(
             MathText(
                 text = "解析：\n${question.analysis}",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium
+                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Serif)
             )
         }
         QuestionImagesBlock(question.imagesAt("analysis"))

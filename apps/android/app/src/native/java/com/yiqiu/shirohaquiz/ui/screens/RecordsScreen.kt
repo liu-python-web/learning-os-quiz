@@ -377,8 +377,10 @@ private fun RecordCard(
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val wrong = (record.total - record.correct).coerceAtLeast(0)
-    val accuracy = if (record.total == 0) 0 else record.correct * 100 / record.total
+    val unscored = record.unscoredPracticeCount
+    val scored = (record.total - unscored).coerceAtLeast(0)
+    val wrong = (scored - record.correct).coerceAtLeast(0)
+    val accuracy = if (scored == 0) "—" else "${record.correct * 100 / scored}%"
     val finishTime = record.timestamp
     val isExam = record.source.contains("考试")
     val meaningfulTitle = meaningfulRecordTitle(record)
@@ -444,7 +446,7 @@ private fun RecordCard(
         }
 
         Text(
-            text = "${record.total} 题 · 对 ${record.correct} · 错 $wrong",
+            text = "${record.total} 题 · 对 ${record.correct} · 错 $wrong${if (unscored > 0) " · 未评 $unscored" else ""}",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 1,
@@ -470,7 +472,7 @@ private fun RecordCard(
                 text = if (isExam && record.totalScore != null && record.earnedScore != null) {
                     "${record.earnedScore.trimScore()} / ${record.totalScore.trimScore()} 分"
                 } else {
-                    "正确率 $accuracy%"
+                    "正确率 $accuracy"
                 },
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold,

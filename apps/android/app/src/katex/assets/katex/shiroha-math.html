@@ -18,6 +18,9 @@
     overflow-wrap: break-word;
     word-break: normal;
   }
+  body.serif-prose .txt {
+    font-family: "Noto Serif CJK SC", "Noto Serif CJK", "Noto Serif", serif;
+  }
   #root {
     display: block;
     white-space: pre-wrap;
@@ -76,6 +79,7 @@
 
   function applyStyle(style) {
     style = style || {};
+    document.body.classList.toggle("serif-prose", style.serifProse === true);
     var s = document.body.style;
     s.fontSize = (style.fontSizePx || 16) + "px";
     s.lineHeight = (style.lineHeightPx || 24) + "px";

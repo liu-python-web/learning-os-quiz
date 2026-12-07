@@ -5,6 +5,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Robolectric 4.12 can leak Compose frame state between test classes.
+tasks.withType<Test>().configureEach {
+    if (name == "testNativeDebugUnitTest") forkEvery = 1
+}
+
 val latexComparison = providers.gradleProperty("latexComparison").orNull
 val noRatex = providers.gradleProperty("noRatex").isPresent
 require(latexComparison == null || latexComparison in setOf("ratex", "katex")) {
@@ -139,8 +144,8 @@ androidComponents {
     onVariants(selector().withFlavor("variant" to "native").withBuildType("debug")) { variant ->
         variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug")
         variant.outputs.forEach {
-            it.versionName.set("$nativeVersionName-practice-filter-debug")
-            it.versionCode.set(7)
+            it.versionName.set("$nativeVersionName-self-assessment-debug")
+            it.versionCode.set(8)
         }
     }
 

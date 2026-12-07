@@ -3,7 +3,7 @@ name: Learning OS Quiz Android APK
 on:
   workflow_dispatch:
   push:
-    branches: ['codex/learning-os-quiz-v*', 'codex/learning-os-quiz-ui-shell']
+    branches: ['codex/learning-os-quiz-v*', 'codex/learning-os-quiz-ui-shell', 'codex/learning-os-quiz-self-assessment']
     paths:
       - 'apps/android/**'
       - '.github/workflows/android-apk.yml'

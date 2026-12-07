@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -13,6 +14,8 @@ import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionImage
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.state.QuizRepository
+import com.yiqiu.shirohaquiz.state.WrongQuestionEntry
+import com.yiqiu.shirohaquiz.state.WrongStatus
 import com.yiqiu.shirohaquiz.ui.app.ShirohaAppShell
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaQuizTheme
 import java.io.File
@@ -36,6 +39,7 @@ class NativeShellContractTest {
         QuizRepository.init(context)
         QuizRepository.setPracticeAutoSubmitEnabled(context, false)
         QuizRepository.setPracticeAutoNextEnabled(context, false)
+        QuizRepository.setPracticeReciteModeEnabled(context, false)
     }
 
     @Test fun fourRootsConnectToExistingScreensAndBankCanResumePracticeAcrossRestore() {
@@ -176,6 +180,72 @@ class NativeShellContractTest {
             assertEquals("42", result?.answerText)
             assertEquals(false, result?.autoScored)
         }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun shortPracticeEnterKeepsNewlineUntilAnExplicitSubmitThenAllowsSelfAssessment() {
+        QuizRepository.saveReviewedBank(context, "简答合成库", "测试分组", null, listOf(
+            Question(id = "ui-short", type = QuestionType.SHORT, question = "请写出两个步骤", answer = listOf("合成参考"),
+                analysis = "合成步骤解析", category = "合成章节")
+        ))
+        ui.setContent { ShirohaQuizTheme { ShirohaAppShell() } }
+        click("题库")
+        click("简答合成库")
+        click("开始练习")
+        ui.onNodeWithText("合成参考", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("我答对了").assertDoesNotExist()
+        val editor = ui.onNode(hasSetTextAction())
+        editor.performClick()
+        editor.performTextInput("第一步")
+        editor.performKeyInput { pressKey(Key.Enter) }
+        assertEquals(listOf("第一步\n"), QuizRepository.selectedAnswer)
+        editor.performTextInput("第二步")
+        assertTrue(QuizRepository.practiceAnswerResults.isEmpty())
+        ui.onNodeWithText("合成步骤解析").assertDoesNotExist()
+        click("提交答案")
+        assertEquals(listOf("第一步\n第二步"), QuizRepository.practiceAnswerResults.values.single().userAnswer)
+        ui.onNodeWithText("合成参考", substring = true).assertExists()
+        click("我答错了")
+        assertEquals(false, QuizRepository.practiceAnswerResults.values.single().selfAssessment)
+        assertEquals("ui-short", QuizRepository.wrongBook.single().question.id)
+        click("我答对了")
+        assertEquals(true, QuizRepository.practiceAnswerResults.values.single().selfAssessment)
+        assertTrue(QuizRepository.wrongBook.isEmpty())
+    }
+
+    @Test fun wrongBookChapterFilterIsolatesIdenticalChaptersAndCanUseMissingBankSnapshots() {
+        fun question(id: String, category: String) =
+            Question(id = id, type = QuestionType.JUDGE, question = id, category = category, answer = listOf("A"))
+        val first = question("合成甲题", "共有章节")
+        QuizRepository.saveReviewedBank(context, "合成错题库", "测试分组", null, listOf(first))
+        val bank = QuizRepository.banks.last()
+        fun entry(bankId: String, bankName: String, q: Question, status: WrongStatus) =
+            WrongQuestionEntry(bankId, bankName, q, listOf("B"), "练习", 1L, status = status.label)
+        QuizRepository.setWrongBookSmartReviewEnabled(context, false)
+        QuizRepository.setWrongBookAdvancedReviewSettingsEnabled(context, false)
+        QuizRepository.wrongBook.addAll(listOf(
+            entry(bank.id, bank.name, first, WrongStatus.NOT_MASTERED),
+            entry("missing-bank", "旧库快照", question("合成乙题", "共有章节"), WrongStatus.NOT_MASTERED),
+            entry(bank.id, bank.name, question("未分类历史题", ""), WrongStatus.MASTERED)
+        ))
+        val dueBefore = QuizRepository.wrongBookActiveCount()
+        ui.setContent { ShirohaQuizTheme { WrongBookScreen(onBack = {}, onGoPractice = {}) } }
+        click("章节：全部章节")
+        click("未分类")
+        ui.onNodeWithText("暂无可复习题目").assertExists()
+        click("章节：未分类")
+        click("共有章节 · 测试分组 · 合成错题库")
+        click("刷错题")
+        assertEquals(listOf(first.id), QuizRepository.practiceQuestions.map { it.id })
+        assertEquals(bank.id, QuizRepository.currentPracticeSourceBank()?.id)
+        ui.runOnIdle { QuizRepository.endPracticeSession() }
+        click("章节：共有章节 · 测试分组 · 合成错题库")
+        click("共有章节 · 旧库快照")
+        click("刷错题")
+        assertEquals(listOf("合成乙题"), QuizRepository.practiceQuestions.map { it.id })
+        assertNull(QuizRepository.currentPracticeSourceBank())
+        assertEquals(dueBefore, QuizRepository.wrongBookActiveCount())
+        assertEquals(3, QuizRepository.wrongBook.size)
     }
 
     private fun waitForImage(name: String) =

@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -712,6 +713,7 @@ private fun ActiveExamPanel(onBack: () -> Unit) {
             text = examQuestion.question,
             modifier = Modifier.questionInkLayer(questionInk, "stem"),
             style = MaterialTheme.typography.titleLarge.copy(
+                fontFamily = FontFamily.Serif,
                 fontSize = QuizRepository.questionFontSizeSp().sp,
                 lineHeight = QuizRepository.questionLineHeightSp().sp
             ),

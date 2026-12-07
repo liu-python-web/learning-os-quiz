@@ -40,7 +40,7 @@ private fun filterTypeLabel(key: String): String = when (key) {
     else -> bankQuestionTypeLabel(QuestionType.valueOf(key))
 }
 
-private fun chapterLabel(key: String): String = when (key) {
+internal fun chapterLabel(key: String): String = when (key) {
     "" -> "未分类"
     "全部", "未分类" -> "章节「$key」"
     else -> key
@@ -133,23 +133,26 @@ internal fun BankPracticeFilterDialog(
 }
 
 @Composable
-private fun PracticeFilterChoice(
+internal fun PracticeFilterChoice(
     name: String,
     selected: String?,
     values: List<String>,
     label: (String) -> String,
-    onSelect: (String?) -> Unit
+    onSelect: (String?) -> Unit,
+    allLabel: String = "全部",
+    showAll: Boolean = true
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(
             onClick = { expanded = true },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        ) { Text("$name：${selected?.let(label) ?: "全部"}") }
+        ) { Text("$name：${selected?.let(label) ?: allLabel}") }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            for (value in listOf(null) + values) {
+            val choices = if (showAll) listOf(null) + values else values
+            for (value in choices) {
                 DropdownMenuItem(
-                    text = { Text(value?.let(label) ?: "全部") },
+                    text = { Text(value?.let(label) ?: allLabel) },
                     onClick = {
                         expanded = false
                         onSelect(value)

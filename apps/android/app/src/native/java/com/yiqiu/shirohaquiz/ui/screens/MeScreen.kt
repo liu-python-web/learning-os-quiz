@@ -67,10 +67,10 @@ import com.yiqiu.shirohaquiz.diagnostics.DiagnosticEvent
 import com.yiqiu.shirohaquiz.diagnostics.DiagnosticFileType
 import com.yiqiu.shirohaquiz.diagnostics.DiagnosticReport
 import com.yiqiu.shirohaquiz.state.QuizBank
+import com.yiqiu.shirohaquiz.state.ThemeAccent
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.components.ActionPillButton
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
-import com.yiqiu.shirohaquiz.ui.components.IllustrationHeroCard
 import com.yiqiu.shirohaquiz.ui.components.NoticeCard
 import com.yiqiu.shirohaquiz.ui.components.ShirohaDangerConfirmDialog
 import com.yiqiu.shirohaquiz.ui.components.ShirohaHeader
@@ -143,14 +143,6 @@ fun MeScreen(
                 }
             }
         }
-        IllustrationHeroCard(
-            title = "我是Shiroha",
-            subtitle = "欢迎关注，喜欢的话请给我⭐️⭐️",
-            imageRes = R.drawable.illus_me_settings,
-            modifier = Modifier.height(ShirohaDimens.HeroCardHeight),
-            imageSize = ShirohaDimens.HeroImageSize
-        )
-
         GlassCard {
             Text(
                 text = "功能与档案",
@@ -163,7 +155,7 @@ fun MeScreen(
             FeaturePlanStrip(
                 icon = Icons.Rounded.DarkMode,
                 title = "外观偏好",
-                desc = "主题、动画、开屏图和图标。",
+                desc = "配色、动画和阅读显示。",
                 onClick = onOpenAppearancePreference
             )
             Spacer(Modifier.height(10.dp))
@@ -554,7 +546,7 @@ fun AppearancePreferenceScreen(
         ShirohaHeader(
             kicker = "Appearance",
             title = "外观偏好",
-            subtitle = "管理主题、动画、插画和阅读显示。"
+            subtitle = "管理主题、动画和阅读显示。"
         )
 
         GlassCard {
@@ -578,27 +570,14 @@ fun AppearancePreferenceScreen(
                 onCheckedChange = { enabled -> QuizRepository.setCardAnimationEnabled(context, enabled) }
             )
             Spacer(Modifier.height(12.dp))
-            PreferenceSwitchRow(
-                title = "Shiroha 模式",
-                desc = "显示开屏图、页面插画和 Shiroha 图标。",
-                checked = QuizRepository.shirohaModeEnabled,
-                onCheckedChange = { enabled -> QuizRepository.setShirohaModeEnabled(context, enabled) }
-            )
-            if (QuizRepository.shirohaModeEnabled) {
-                Spacer(Modifier.height(12.dp))
-                PreferenceSwitchRow(
-                    title = "启动开屏图",
-                    desc = "下次启动时显示学习主题开屏图。",
-                    checked = QuizRepository.startupSplashEnabled,
-                    onCheckedChange = { enabled -> QuizRepository.setStartupSplashEnabled(context, enabled) }
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            PreferenceSwitchRow(
-                title = "平板侧边导航",
-                desc = "宽屏设备将底部导航移至左侧。",
-                checked = QuizRepository.tabletSideNavigationEnabled,
-                onCheckedChange = { enabled -> QuizRepository.setTabletSideNavigationEnabled(context, enabled) }
+            PracticeFilterChoice(
+                name = "主题色",
+                selected = QuizRepository.themeAccent.name,
+                values = ThemeAccent.entries.map { it.name },
+                label = { ThemeAccent.valueOf(it).label },
+                onSelect = { QuizRepository.setThemeAccent(context, it?.let(ThemeAccent::valueOf) ?: ThemeAccent.BRAND) },
+                allLabel = ThemeAccent.BRAND.label,
+                showAll = false
             )
             Spacer(Modifier.height(12.dp))
             PreferenceSwitchRow(
@@ -607,12 +586,7 @@ fun AppearancePreferenceScreen(
                 checked = QuizRepository.phoneInkAnnotationsEnabled,
                 onCheckedChange = { enabled -> QuizRepository.setPhoneInkAnnotationsEnabled(context, enabled) }
             )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "图标切换可能因桌面缓存延迟生效。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+
         }
 
 
@@ -1037,13 +1011,6 @@ fun PracticePreferenceScreen(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(12.dp))
-            PreferenceSwitchRow(
-                title = "背题模式",
-                desc = "直接显示答案与解析，不提交、不计成绩或错题。",
-                checked = QuizRepository.practiceReciteModeEnabled,
-                onCheckedChange = { enabled -> QuizRepository.setPracticeReciteModeEnabled(context, enabled) }
             )
             Spacer(Modifier.height(12.dp))
             PreferenceSwitchRow(
@@ -1607,7 +1574,7 @@ private fun PreferenceInfoRow(
 }
 
 @Composable
-private fun PreferenceSwitchRow(
+internal fun PreferenceSwitchRow(
     title: String,
     desc: String,
     checked: Boolean,
