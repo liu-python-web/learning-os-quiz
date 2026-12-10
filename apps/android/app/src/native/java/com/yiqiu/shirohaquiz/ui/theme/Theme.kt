@@ -63,7 +63,10 @@ internal fun learningColorScheme(dark: Boolean, accent: ThemeAccent, customHex: 
 
 private fun customAccentScheme(base: ColorScheme, dark: Boolean, seed: Color): ColorScheme {
     val selectedSurface = mixRgb(base.surface, seed, .08f)
-    val backgrounds = listOf(base.surface, base.background, selectedSurface, base.onPrimary)
+    val backgrounds = listOf(
+        base.surface, base.background, base.surfaceVariant, base.surfaceContainerHighest,
+        selectedSurface, base.onPrimary
+    )
     val endpoint = if (dark) Color.White else Color.Black
 
     // Move toward the contrast-safe endpoint only as far as needed, keeping the seed hue.

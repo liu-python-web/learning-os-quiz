@@ -68,6 +68,9 @@ class CustomThemeAccentTest {
                     colors.primary to colors.onPrimary,
                     colors.primary to colors.surface,
                     colors.primary to colors.background,
+                    colors.primary to colors.surfaceVariant,
+                    colors.primary to colors.surfaceContainerHighest,
+                    colors.primary to if (dark) Color(0xFF1B2945) else Color(0xFFF7F9FD),
                     colors.primaryContainer to colors.onPrimaryContainer,
                     colors.secondaryContainer to colors.onSecondaryContainer,
                     colors.secondaryContainer to colors.surface
