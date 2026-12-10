@@ -5,9 +5,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.state.ThemeAccent
+import com.yiqiu.shirohaquiz.state.normalizeThemeAccentHex
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF3457BE),
@@ -33,10 +36,14 @@ private val DarkColors = darkColorScheme(
     outline = Color(0x33D7DEEA)
 )
 
-internal fun learningColorScheme(dark: Boolean, accent: ThemeAccent): ColorScheme {
+internal fun learningColorScheme(dark: Boolean, accent: ThemeAccent, customHex: String? = null): ColorScheme {
     val base = if (dark) DarkColors else LightColors
     return when (accent) {
         ThemeAccent.BRAND -> base
+        ThemeAccent.CUSTOM -> {
+            val hex = customHex?.let(::normalizeThemeAccentHex)
+            if (hex == null) base else customAccentScheme(base, dark, Color(0xFF000000 or hex.drop(1).toLong(16)))
+        }
         ThemeAccent.TEAL -> if (dark) base.copy(
             primary = Color(0xFF80D9CB), secondary = Color(0xFFA6D5CF),
             secondaryContainer = Color(0xFF24483F), onSecondaryContainer = Color(0xFFDCF8EF)
@@ -54,6 +61,43 @@ internal fun learningColorScheme(dark: Boolean, accent: ThemeAccent): ColorSchem
     }
 }
 
+private fun customAccentScheme(base: ColorScheme, dark: Boolean, seed: Color): ColorScheme {
+    val selectedSurface = mixRgb(base.surface, seed, .08f)
+    val backgrounds = listOf(base.surface, base.background, selectedSurface, base.onPrimary)
+    val endpoint = if (dark) Color.White else Color.Black
+
+    // Move toward the contrast-safe endpoint only as far as needed, keeping the seed hue.
+    var low = 0f
+    var high = 1f
+    val primary = if (backgrounds.all { accentContrast(seed, it) >= 4.6 }) seed else {
+        repeat(20) {
+            val mid = (low + high) / 2f
+            val tone = mixRgb(seed, endpoint, mid)
+            if (backgrounds.all { accentContrast(tone, it) >= 4.6 }) high = mid else low = mid
+        }
+        mixRgb(seed, endpoint, high)
+    }
+    return base.copy(
+        primary = primary, onPrimary = base.onPrimary,
+        primaryContainer = selectedSurface, onPrimaryContainer = primary,
+        secondary = primary, onSecondary = base.onPrimary,
+        secondaryContainer = primary, onSecondaryContainer = base.onPrimary
+    )
+}
+
+private fun mixRgb(from: Color, to: Color, fraction: Float): Color =
+    Color(
+        red = from.red + (to.red - from.red) * fraction,
+        green = from.green + (to.green - from.green) * fraction,
+        blue = from.blue + (to.blue - from.blue) * fraction
+    )
+
+private fun accentContrast(first: Color, second: Color): Double {
+    val a = first.luminance()
+    val b = second.luminance()
+    return (maxOf(a, b) + .05) / (minOf(a, b) + .05)
+}
+
 @Composable
 fun ShirohaQuizTheme(
     darkTheme: Boolean = false,
@@ -61,8 +105,14 @@ fun ShirohaQuizTheme(
 ) {
     ShirohaColors.isDarkMode = darkTheme
 
+    val accent = QuizRepository.themeAccent
+    val customHex = QuizRepository.customThemeAccentHex
+    val colors = remember(darkTheme, accent, customHex) { learningColorScheme(darkTheme, accent, customHex) }
+    ShirohaColors.customSelectionBackground = if (accent == ThemeAccent.CUSTOM) colors.primaryContainer else null
+    ShirohaColors.customSelectionBorder = if (accent == ThemeAccent.CUSTOM) colors.primary else null
+
     MaterialTheme(
-        colorScheme = learningColorScheme(darkTheme, QuizRepository.themeAccent),
+        colorScheme = colors,
         typography = ShirohaTypography,
         content = content
     )

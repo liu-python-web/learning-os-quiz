@@ -5,6 +5,8 @@ import androidx.compose.ui.unit.dp
 
 object ShirohaColors {
     var isDarkMode: Boolean = false
+    internal var customSelectionBackground: Color? = null
+    internal var customSelectionBorder: Color? = null
 
     val BgApp: Color
         get() = if (isDarkMode) Color(0xFF0E1627) else Color(0xFFF4F6FB)
@@ -45,7 +47,7 @@ object ShirohaColors {
     val LineStrong: Color
         get() = if (isDarkMode) Color(0xFF334462) else Color(0xFFD8E0EF)
     val LineSelected: Color
-        get() = if (isDarkMode) Color(0xFF91AFFF) else Color(0xFF85A7FF)
+        get() = customSelectionBorder ?: if (isDarkMode) Color(0xFF91AFFF) else Color(0xFF85A7FF)
 
     val TextPrimary: Color
         get() = if (isDarkMode) Color(0xFFF8FAFC) else Color(0xFF101828)
@@ -63,7 +65,7 @@ object ShirohaColors {
     val BrandPrimary: Color
         get() = if (isDarkMode) Color(0xFF89A7FF) else Color(0xFF4F7CFF)
     val BrandPrimarySoft: Color
-        get() = if (isDarkMode) Color(0xFF243A63) else Color(0xFFEAF0FF)
+        get() = customSelectionBackground ?: if (isDarkMode) Color(0xFF243A63) else Color(0xFFEAF0FF)
     val BrandSecondary: Color
         get() = if (isDarkMode) Color(0xFFB7C8FF) else Color(0xFF6C8EEA)
 

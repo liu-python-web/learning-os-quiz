@@ -28,6 +28,8 @@ import com.yiqiu.shirohaquiz.util.SafeZipReader
 import com.yiqiu.shirohaquiz.security.AiApiKeyStore
 import com.yiqiu.shirohaquiz.security.AiKeyConfiguration
 import com.yiqiu.shirohaquiz.security.SecureSecretStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -172,7 +174,7 @@ data class QuestionCheckResult(
 )
 
 enum class ThemeAccent(val label: String) {
-    BRAND("品牌蓝"), TEAL("墨青"), PLUM("梅紫")
+    BRAND("品牌蓝"), TEAL("墨青"), PLUM("梅紫"), CUSTOM("自定义")
 }
 
 object QuizRepository {
@@ -247,6 +249,7 @@ object QuizRepository {
     private const val KEY_EXAM_PREFERRED_TYPE_SCORES = "exam_preferred_type_scores"
     private const val KEY_STARTUP_SPLASH_ENABLED = "startup_splash_enabled"
     private const val KEY_THEME_ACCENT = "theme_accent"
+    private const val KEY_CUSTOM_THEME_ACCENT = "custom_theme_accent"
     private const val KEY_DARK_THEME_ENABLED = "dark_theme_enabled"
     private const val KEY_CARD_ANIMATION_ENABLED = "card_animation_enabled"
     private const val KEY_SHIROHA_MODE_ENABLED = "shiroha_mode_enabled"
@@ -382,6 +385,8 @@ object QuizRepository {
         private set
     const val shirohaModeEnabled = false
     var themeAccent by mutableStateOf(ThemeAccent.BRAND)
+        private set
+    var customThemeAccentHex by mutableStateOf<String?>(null)
         private set
     var phoneInkAnnotationsEnabled by mutableStateOf(false)
         private set
@@ -629,8 +634,10 @@ object QuizRepository {
         startupSplashEnabled = prefs.getBoolean(KEY_STARTUP_SPLASH_ENABLED, true)
         darkThemeEnabled = prefs.getBoolean(KEY_DARK_THEME_ENABLED, false)
         cardAnimationEnabled = prefs.getBoolean(KEY_CARD_ANIMATION_ENABLED, true)
+        customThemeAccentHex = prefs.getString(KEY_CUSTOM_THEME_ACCENT, null)?.let(::normalizeThemeAccentHex)
+        val preferredAccent = prefs.getString(KEY_THEME_ACCENT, null)
         themeAccent = ThemeAccent.entries.firstOrNull {
-            it.name == prefs.getString(KEY_THEME_ACCENT, null)
+            it.name == preferredAccent && (it != ThemeAccent.CUSTOM || customThemeAccentHex != null)
         } ?: ThemeAccent.BRAND
         if (prefs.contains(KEY_SHIROHA_MODE_ENABLED) || prefs.contains(KEY_TABLET_SIDE_NAVIGATION_ENABLED)) {
             prefs.edit().remove(KEY_SHIROHA_MODE_ENABLED).remove(KEY_TABLET_SIDE_NAVIGATION_ENABLED).apply()
@@ -2192,9 +2199,28 @@ object QuizRepository {
     }
 
     fun setThemeAccent(context: Context, accent: ThemeAccent) {
-        appContext = context.applicationContext
+        if (accent == ThemeAccent.CUSTOM && customThemeAccentHex == null) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_THEME_ACCENT, accent.name)
+            .apply()
         themeAccent = accent
-        persist()
+    }
+
+    suspend fun setCustomThemeAccent(context: Context, input: String): Boolean {
+        val hex = normalizeThemeAccentHex(input) ?: return false
+        val saved = withContext(Dispatchers.IO) {
+            runCatching {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                    .putString(KEY_THEME_ACCENT, ThemeAccent.CUSTOM.name)
+                    .putString(KEY_CUSTOM_THEME_ACCENT, hex)
+                    .commit()
+            }.onFailure { DiagnosticReport.record(DiagnosticEvent.LOCAL_DATA_WRITE_FAILED, failure = it) }
+                .getOrDefault(false)
+        }
+        if (!saved) return false
+        customThemeAccentHex = hex
+        themeAccent = ThemeAccent.CUSTOM
+        return true
     }
 
     fun setPhoneInkAnnotationsEnabled(context: Context, enabled: Boolean) {
@@ -5840,7 +5866,6 @@ object QuizRepository {
             .putBoolean(KEY_STARTUP_SPLASH_ENABLED, startupSplashEnabled)
             .putBoolean(KEY_DARK_THEME_ENABLED, darkThemeEnabled)
             .putBoolean(KEY_CARD_ANIMATION_ENABLED, cardAnimationEnabled)
-            .putString(KEY_THEME_ACCENT, themeAccent.name)
             .putBoolean(KEY_PHONE_INK_ANNOTATIONS_ENABLED, phoneInkAnnotationsEnabled)
             .putString(KEY_QUESTION_FONT_SIZE_MODE, questionFontSizeMode)
             .putString(KEY_OPTION_FONT_SIZE_MODE, optionFontSizeMode)

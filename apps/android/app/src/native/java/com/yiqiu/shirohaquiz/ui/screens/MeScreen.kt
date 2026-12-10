@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -536,6 +537,16 @@ fun AppearancePreferenceScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    var showAccentPicker by rememberSaveable { mutableStateOf(false) }
+    if (showAccentPicker) {
+        CustomAccentEditor(
+            initialHex = QuizRepository.customThemeAccentHex ?: "#4F7CFF",
+            dark = QuizRepository.darkThemeEnabled,
+            onDismiss = { showAccentPicker = false },
+            onSave = { hex -> QuizRepository.setCustomThemeAccent(context, hex) }
+        )
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -575,7 +586,11 @@ fun AppearancePreferenceScreen(
                 selected = QuizRepository.themeAccent.name,
                 values = ThemeAccent.entries.map { it.name },
                 label = { ThemeAccent.valueOf(it).label },
-                onSelect = { QuizRepository.setThemeAccent(context, it?.let(ThemeAccent::valueOf) ?: ThemeAccent.BRAND) },
+                onSelect = {
+                    val accent = it?.let(ThemeAccent::valueOf) ?: ThemeAccent.BRAND
+                    if (accent == ThemeAccent.CUSTOM) showAccentPicker = true
+                    else QuizRepository.setThemeAccent(context, accent)
+                },
                 allLabel = ThemeAccent.BRAND.label,
                 showAll = false
             )
