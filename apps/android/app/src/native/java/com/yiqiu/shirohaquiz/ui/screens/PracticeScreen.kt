@@ -554,6 +554,8 @@ internal fun PracticeScreen(
         val goToNextUnsubmittedQuestion = {
             nextUnsubmittedIndex?.let(QuizRepository::goToPracticeQuestion)
         }
+        // A tap on the explanation editor takes priority over an already scheduled auto-advance.
+        val notedQuestions = remember { mutableSetOf<String>() }
         // Resolve live AI state after the delay, not the state captured when the answer was submitted.
         fun aiFollowUpBlocksAutoNext(questionKey: String): Boolean =
             listOf(false, true).any { hint ->
@@ -572,6 +574,7 @@ internal fun PracticeScreen(
                 autoNextScope.launch {
                     delay(320)
                     if (!showPracticeAnswerSheet &&
+                        autoNextQuestionId !in notedQuestions &&
                         !aiFollowUpBlocksAutoNext(autoNextQuestionId) &&
                         QuizRepository.practiceIndex == autoNextIndex &&
                         QuizRepository.currentPracticeSessionKey() == autoNextQuestionId
@@ -591,6 +594,7 @@ internal fun PracticeScreen(
                 autoNextScope.launch {
                     delay(180)
                     if (!showPracticeAnswerSheet &&
+                        autoNextQuestionId !in notedQuestions &&
                         !aiFollowUpBlocksAutoNext(autoNextQuestionId) &&
                         QuizRepository.practiceIndex == autoNextIndex &&
                         QuizRepository.currentPracticeSessionKey() == autoNextQuestionId
@@ -1367,13 +1371,14 @@ internal fun PracticeScreen(
                     modifier = Modifier.heightIn(min = 48.dp),
                     onClick = { analysisExpanded = !analysisExpanded }
                 ) { Text(if (analysisExpanded) "收起解析" else "展开解析") }
+                PracticeKnowledgeHeader(
+                    expanded = analysisExpanded,
+                    sessionKey = currentSessionKey,
+                    bank = QuizRepository.currentPracticeSourceBank(),
+                    question = question,
+                    onOpen = { notedQuestions.add(currentSessionKey) }
+                )
                 if (analysisExpanded) {
-                    Text(
-                        text = "解析",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.SemiBold
-                    )
                     Spacer(Modifier.height(4.dp))
                     MathText(
                         text = question.analysis.takeIf { it.isNotBlank() }

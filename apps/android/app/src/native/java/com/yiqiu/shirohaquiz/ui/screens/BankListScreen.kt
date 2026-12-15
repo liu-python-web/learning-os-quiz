@@ -258,7 +258,7 @@ private fun BankRow(
                 }
             }
         },
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+        colors = ListItemDefaults.colors(containerColor = wallpaperRowColor()),
         modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)
     )
 }

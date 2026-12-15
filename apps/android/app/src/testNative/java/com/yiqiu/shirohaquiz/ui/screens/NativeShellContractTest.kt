@@ -80,6 +80,34 @@ class NativeShellContractTest {
         ui.onNodeWithText("统计").assertDoesNotExist()
     }
 
+    @Test fun oneFullWindowWallpaperSurvivesNavigationAndPracticeIsIndependent() {
+        val bank = installSample()
+        val prefs = context.getSharedPreferences("learning_os_appearance", Context.MODE_PRIVATE)
+        prefs.edit().clear().putString("home_wallpaper", "CONTOUR").commit()
+        ui.setContent { ShirohaQuizTheme(darkTheme = true) { ShirohaAppShell() } }
+        val first = ui.onNodeWithTag("wallpaper:home").assertIsDisplayed().fetchSemanticsNode()
+        val window = ui.onRoot().fetchSemanticsNode().boundsInRoot
+        assertEquals(window, first.boundsInRoot)
+        for (destination in listOf("统计", "我的", "题库", bank.name)) {
+            click(destination)
+            val wall = ui.onNodeWithTag("wallpaper:home").assertIsDisplayed().fetchSemanticsNode()
+            assertEquals(first.id, wall.id)
+            assertEquals(window, wall.boundsInRoot)
+        }
+        click("新开练习")
+        ui.onNodeWithText("提交答案").assertIsDisplayed()
+        ui.onNodeWithTag("wallpaper:home").assertDoesNotExist()
+        ui.onNodeWithTag("wallpaper:practice").assertDoesNotExist()
+        ui.runOnIdle { prefs.edit().putString("practice_wallpaper", "BLUEPRINT").commit() }
+        ui.onNodeWithTag("wallpaper:practice").assertIsDisplayed()
+        ui.onNodeWithTag("wallpaper:home").assertDoesNotExist()
+        ui.runOnIdle { prefs.edit().putString("practice_wallpaper_opacity", "0").commit() }
+        ui.onNodeWithTag("wallpaper:practice").assertDoesNotExist()
+        ui.onNodeWithContentDescription("返回").performSemanticsAction(SemanticsActions.OnClick)
+        ui.onNodeWithTag("wallpaper:home").assertIsDisplayed()
+        ui.runOnIdle { prefs.edit().clear().commit() }
+    }
+
     @Test fun examFooterAndReturnKeepDraftAndUseExistingScore() {
         val bank = installSample()
         QuizRepository.setActiveBank(context, bank.id)

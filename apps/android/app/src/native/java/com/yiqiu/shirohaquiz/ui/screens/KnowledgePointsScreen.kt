@@ -69,7 +69,7 @@ internal fun KnowledgePointsScreen(onBack: () -> Unit) {
         item {
             TextButton(onClick = onBack) { Text("返回我的") }
             Text("知识点", style = MaterialTheme.typography.headlineMedium)
-            Text("记录学科、章节、易错点和复习笔记。数据仅保存在本机，不随题库备份。")
+            Text("刷题时点解析旁的「记知识点」，在这里按章节回看。笔记仅存本机，不随题库备份。")
             if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.primary)
         }
         item {
@@ -111,14 +111,19 @@ internal fun KnowledgePointsScreen(onBack: () -> Unit) {
                 }
             }
             else -> {
-                if (ready && points.isEmpty()) item { Text("还没有知识点。可以手动添加，或先预览 AI 建议。") }
+                if (ready && points.isEmpty()) item { Text("还没有知识点。答题后，在解析旁记下你的第一条心得。") }
                 points.groupBy { it.subject }.forEach { (subjectName, subjectPoints) ->
                     item { Text(subjectName, style = MaterialTheme.typography.titleLarge) }
                     subjectPoints.groupBy { it.chapter }.forEach { (chapterName, chapterPoints) ->
                         item { Text(chapterName, style = MaterialTheme.typography.titleMedium) }
                         items(chapterPoints) {
-                            ListItem(headlineContent = { Text(it.title) },
-                                supportingContent = if (it.note.isBlank()) null else ({ Text(it.note) }))
+                            val source = it.source
+                            if (source == null) {
+                                ListItem(headlineContent = { Text(it.title) },
+                                    supportingContent = if (it.note.isBlank()) null else ({ Text(it.note) }))
+                            } else {
+                                PracticeKnowledgeReview(source, it.note)
+                            }
                         }
                     }
                 }

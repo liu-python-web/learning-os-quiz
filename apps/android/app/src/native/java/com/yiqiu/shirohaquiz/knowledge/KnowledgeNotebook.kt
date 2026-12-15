@@ -1,13 +1,37 @@
 package com.yiqiu.shirohaquiz.knowledge
 
 import android.content.Context
+import com.yiqiu.shirohaquiz.importer.model.Question
+import com.yiqiu.shirohaquiz.state.DEFAULT_BANK_GROUP_NAME
+import com.yiqiu.shirohaquiz.state.QuizBank
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
 import java.util.Locale
 
-data class KnowledgePoint(val subject: String, val chapter: String, val title: String, val note: String) {
-    internal val key: List<String> get() = listOf(subject, chapter, title).map {
+/** Only local practice can attach a source. Never infer a link from a number or search text. */
+data class PracticeSource(
+    val bankId: String, val questionId: String, val bankName: String,
+    val group: String, val number: String, val stemPreview: String
+) {
+    fun resolve(banks: List<QuizBank>): Question? {
+        if (bankId.isBlank() || questionId.isBlank()) return null
+        return banks.singleOrNull { it.id == bankId }?.questions?.singleOrNull { it.id == questionId }
+    }
+
+    val label: String get() = listOf(group, bankName, number.takeIf { it.isNotBlank() }?.let { "题号 $it" })
+        .filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
+}
+
+data class KnowledgePoint(
+    val subject: String, val chapter: String, val title: String, val note: String,
+    val source: PracticeSource? = null
+) {
+    internal val key: List<String> get() = if (source != null) {
+        // Preserve different insights (including case-sensitive formulae) on the same question.
+        listOf("practice", source.bankId, source.questionId, note,
+            if (source.questionId.isBlank() || source.bankId.isBlank()) source.stemPreview else "")
+    } else listOf(subject, chapter, title).map {
         Normalizer.normalize(it, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
     }
 }
@@ -28,6 +52,23 @@ object KnowledgeFormat {
         val names = listOf(subject, chapter, title).map(String::trim)
         if (names.any { it.isEmpty() || it.length > 80 || it.any(Char::isISOControl) } || note.length > 2000) return null
         return KnowledgePoint(names[0], names[1], names[2], note.trim())
+    }
+
+    private fun caption(value: String, length: Int = 80): String =
+        value.map { if (it.isISOControl()) ' ' else it }.joinToString("").trim()
+            .take(length).dropLastWhile { it.isHighSurrogate() }.trimEnd()
+
+    fun fromPractice(bank: QuizBank?, question: Question, input: String): KnowledgePoint? {
+        val note = input.trim()
+        if (note.isBlank() || input.length > 2000) return null
+        val group = caption(bank?.groupName.orEmpty()).takeUnless { it == DEFAULT_BANK_GROUP_NAME }.orEmpty()
+        val bankName = caption(bank?.name.orEmpty()).ifBlank { "未关联题库" }
+        val subject = caption(question.subject).ifBlank { group.ifBlank { bankName } }
+        val chapter = caption(question.category).ifBlank { "未分类" }
+        val title = caption(note.lineSequence().first(), 42).ifBlank { "本题笔记" }
+        val source = PracticeSource(bank?.id.orEmpty(), question.id, bankName, group,
+            caption(question.number), caption(question.question.take(300), 160))
+        return point(subject, chapter, title, note)?.copy(source = source)
     }
 
     private fun row(o: JSONObject): KnowledgePoint? {
@@ -65,14 +106,29 @@ object KnowledgeFormat {
     fun encode(points: List<KnowledgePoint>): String = JSONObject().put("schema", 1)
         .put("points", JSONArray().apply {
             points.forEach {
-                put(JSONObject().put("subject", it.subject).put("chapter", it.chapter)
-                    .put("title", it.title).put("note", it.note))
+                val item = JSONObject().put("subject", it.subject).put("chapter", it.chapter)
+                    .put("title", it.title).put("note", it.note)
+                it.source?.let { source ->
+                    item.put("source", JSONObject().put("bankId", source.bankId)
+                        .put("questionId", source.questionId).put("bankName", source.bankName)
+                        .put("group", source.group).put("number", source.number)
+                        .put("stemPreview", source.stemPreview))
+                }
+                put(item)
             }
         }).toString()
 
     internal fun decode(text: String): List<KnowledgePoint> {
         val rows = JSONObject(text).getJSONArray("points")
-        return List(rows.length()) { requireNotNull(row(rows.getJSONObject(it))) }
+        return List(rows.length()) {
+            val item = rows.getJSONObject(it)
+            val source = item.optJSONObject("source")?.let { ref ->
+                PracticeSource(ref.getString("bankId"), ref.getString("questionId"),
+                    ref.getString("bankName"), ref.getString("group"), ref.getString("number"),
+                    ref.getString("stemPreview"))
+            }
+            requireNotNull(row(item)).copy(source = source)
+        }
     }
 }
 
@@ -87,7 +143,14 @@ class KnowledgeNotebook(context: Context) {
         val keys = old.mapTo(mutableSetOf()) { it.key }
         val next = points.filter { keys.add(it.key) }
         require(old.size + next.size <= 2000) { "知识点已达 2000 条上限" }
-        if (next.isNotEmpty()) check(prefs.edit().putString("points", KnowledgeFormat.encode(old + next)).commit())
+        if (next.isNotEmpty()) {
+            val previous = prefs.getString("points", null)
+            if (!prefs.edit().putString("points", KnowledgeFormat.encode(old + next)).commit()) {
+                // SharedPreferences can update its in-memory map before a failed disk commit.
+                prefs.edit().putString("points", previous).commit()
+                error("本机笔记未能写入")
+            }
+        }
         next.size
     }
 

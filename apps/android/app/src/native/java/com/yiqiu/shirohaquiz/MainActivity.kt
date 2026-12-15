@@ -3,6 +3,8 @@ package com.yiqiu.shirohaquiz
 import android.os.Bundle
 import android.content.ComponentCallbacks2
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeOut
@@ -45,7 +47,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
 import com.yiqiu.shirohaquiz.document.DocumentRecognitionManager
 import com.yiqiu.shirohaquiz.state.QuizRepository
@@ -92,12 +93,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyStatusBarTheme(darkTheme: Boolean) {
-        window.statusBarColor = if (darkTheme) {
-            Color(0xFF0E1627).toArgb()
-        } else {
-            Color(0xFFF7F9FF).toArgb()
-        }
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !darkTheme
+        // Only the artwork extends under the system bars. Scaffold still insets all controls.
+        val clear = Color.Transparent.toArgb()
+        val bars = if (darkTheme) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
     }
 }
 

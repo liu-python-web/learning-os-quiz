@@ -2,9 +2,6 @@ package com.yiqiu.shirohaquiz.ui.screens
 
 import android.content.Context
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.Modifier
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -31,24 +28,23 @@ class AppearanceExtrasTest {
             ShirohaQuizTheme {
                 val style = rememberNavigationIconStyle()
                 SideEffect { active = style }
-                Column {
-                    AppearanceExtraSettings()
-                    Box(Modifier.fillMaxSize()) {
-                        PageWallpaper(WallpaperSlot.HOME, Modifier.matchParentSize())
-                    }
+                WallpaperHost(WallpaperSlot.HOME) {
+                    Column { AppearanceExtraSettings() }
                 }
             }
         }
-        ui.onNodeWithText("学习首页壁纸：不使用").assertExists()
+        ui.onNodeWithText("全局壁纸：不使用").assertExists()
+        ui.onNodeWithTag("wallpaper:home").assertDoesNotExist()
         ui.onNodeWithText("底部图标风格：原版").performClick()
         ui.onNodeWithText("线框蓝图").performClick()
         ui.runOnIdle { assertEquals(IconStyle.BLUEPRINT, active) }
-        ui.onNodeWithText("学习首页壁纸：不使用").performClick()
+        ui.onNodeWithText("全局壁纸：不使用").performClick()
         ui.onNodeWithText("暖白等高线").performClick()
-        ui.onNodeWithText("学习首页壁纸：暖白等高线").assertExists()
+        ui.onNodeWithText("全局壁纸：暖白等高线").assertExists()
+        ui.onNodeWithTag("wallpaper:home").assertIsDisplayed()
         ui.onNodeWithText("普通练习壁纸：不使用").performClick()
         ui.onNodeWithText("深蓝蓝图").performClick()
-        ui.onNodeWithText("学习首页壁纸：暖白等高线").assertExists()
+        ui.onNodeWithText("全局壁纸：暖白等高线").assertExists()
         ui.onNodeWithText("普通练习壁纸：深蓝蓝图").assertExists()
         ui.onNodeWithText("普通练习壁纸不透明度：12%").assertExists()
         ui.runOnIdle {

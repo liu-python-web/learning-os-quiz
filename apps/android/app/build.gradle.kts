@@ -142,10 +142,10 @@ android {
 
 androidComponents {
     onVariants(selector().withFlavor("variant" to "native").withBuildType("debug")) { variant ->
-        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug.features.wallpaper")
+        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug.features.immersive")
         variant.outputs.forEach {
-            it.versionName.set("$nativeVersionName-wallpaper-preview")
-            it.versionCode.set(12)
+            it.versionName.set("$nativeVersionName-immersive-notes-preview")
+            it.versionCode.set(13)
         }
     }
 

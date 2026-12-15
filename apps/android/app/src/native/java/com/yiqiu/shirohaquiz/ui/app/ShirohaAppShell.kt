@@ -13,7 +13,9 @@ import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -25,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -45,7 +48,7 @@ import com.yiqiu.shirohaquiz.ui.screens.WebDavBackupScreen
 import com.yiqiu.shirohaquiz.ui.screens.ExamScreen
 import com.yiqiu.shirohaquiz.ui.screens.FavoriteScreen
 import com.yiqiu.shirohaquiz.ui.screens.StyledNavigationIcon
-import com.yiqiu.shirohaquiz.ui.screens.PageWallpaper
+import com.yiqiu.shirohaquiz.ui.screens.WallpaperHost
 import com.yiqiu.shirohaquiz.ui.screens.WallpaperSlot
 import com.yiqiu.shirohaquiz.ui.screens.rememberNavigationIconStyle
 import com.yiqiu.shirohaquiz.ui.screens.HomeScreen
@@ -201,9 +204,14 @@ internal fun ShirohaAppShell(
         navigateBack()
     }
     ExamSessionClock()
-    Box(Modifier.fillMaxSize()) {
+    // A single crop lives outside route state, list scroll, system insets and the bottom bar.
+    // An active practice session never inherits the general image, even with its own slot off.
+    val wallpaperSlot = if (currentTab == MainTab.Practice && QuizRepository.practiceQuestions.isNotEmpty()) {
+        WallpaperSlot.PRACTICE
+    } else WallpaperSlot.HOME
+    WallpaperHost(wallpaperSlot) { hasWallpaper ->
         val root = currentTab in rootTabs
-        Scaffold(bottomBar = {
+        Scaffold(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, bottomBar = {
             if (root) {
                 Column {
                     val documentTask = DocumentRecognitionManager.task
@@ -214,7 +222,11 @@ internal fun ShirohaAppShell(
                     }
                     WebDavTaskCapsule(visible = true, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         onOpen = { navigateTo(MainTab.CloudBackup) })
-                    NavigationBar {
+                    NavigationBar(
+                        containerColor = if (hasWallpaper) MaterialTheme.colorScheme.surface.copy(alpha = .54f)
+                            else NavigationBarDefaults.containerColor,
+                        tonalElevation = if (hasWallpaper) 0.dp else NavigationBarDefaults.Elevation
+                    ) {
                         rootTabs.forEach { tab ->
                             NavigationBarItem(
                                 selected = currentTab == tab,
@@ -229,13 +241,6 @@ internal fun ShirohaAppShell(
         }) { innerPadding ->
             Row(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding).imePadding()) {
                 Box(Modifier.weight(1f).fillMaxSize()) {
-                    when (currentTab) {
-                        MainTab.Home -> PageWallpaper(WallpaperSlot.HOME, Modifier.matchParentSize())
-                        MainTab.Practice -> if (QuizRepository.practiceQuestions.isNotEmpty()) {
-                            PageWallpaper(WallpaperSlot.PRACTICE, Modifier.matchParentSize())
-                        }
-                        else -> Unit
-                    }
                     val route = currentRoute()
                     val stateKey = if (route.tab == MainTab.Practice || route.tab == MainTab.PracticeQuickEdit) {
                         route.encode() + ":" + QuizRepository.practiceOptionShuffleSeed

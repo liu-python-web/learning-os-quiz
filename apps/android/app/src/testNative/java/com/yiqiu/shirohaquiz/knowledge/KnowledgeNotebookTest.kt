@@ -1,5 +1,8 @@
 package com.yiqiu.shirohaquiz.knowledge
 
+import com.yiqiu.shirohaquiz.importer.model.Question
+import com.yiqiu.shirohaquiz.importer.model.QuestionType
+import com.yiqiu.shirohaquiz.state.QuizBank
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,5 +50,30 @@ class KnowledgeNotebookTest {
         assertEquals(1, notebook.add(preview.additions))
         assertEquals(0, notebook.add(preview.additions))
         assertEquals("三视图", notebook.read().single().title)
+    }
+
+    @Test fun legacyRowsAndSameIdsInDifferentBanksSurviveWithoutOverwriting() {
+        val context = RuntimeEnvironment.getApplication()
+        val old = """{"schema":1,"points":[{"subject":"化学","chapter":"浓度","title":"单位","note":"旧记录"}]}"""
+        context.getSharedPreferences("learning_os_knowledge_v1", 0).edit().putString("points", old).commit()
+        val q = Question(id = "p1", type = QuestionType.SHORT, question = "写出浓度单位",
+            subject = "化学", category = "浓度", number = "17")
+        val a = QuizBank("a", "甲", listOf(q))
+        val b = QuizBank("b", "乙", listOf(q.copy(question = "另一道题")))
+        val note = requireNotNull(KnowledgeFormat.fromPractice(a, q, "单位"))
+        val other = requireNotNull(KnowledgeFormat.fromPractice(b, b.questions.single(), "单位"))
+        val notebook = KnowledgeNotebook(context)
+        assertEquals(2, notebook.add(listOf(note, note, other)))
+        assertEquals(0, notebook.add(listOf(other)))
+        val saved = KnowledgeNotebook(context).read()
+        assertEquals(KnowledgePoint("化学", "浓度", "单位", "旧记录"), saved.first())
+        assertEquals(note, saved[1])
+        assertEquals(other, saved[2])
+        assertEquals(q, saved[1].source?.resolve(listOf(b, a)))
+        assertNull(saved[1].source?.resolve(listOf(b)))
+        assertNull(saved[1].source?.resolve(listOf(a.copy(questions = listOf(q, q)))))
+        assertNull(KnowledgeFormat.fromPractice(a, q, "  "))
+        assertNull(KnowledgeFormat.fromPractice(a, q, "x".repeat(2001)))
+        assertNull(KnowledgeFormat.preview(KnowledgeFormat.encode(listOf(note)), emptyList()).additions.single().source)
     }
 }

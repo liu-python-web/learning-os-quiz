@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yiqiu.shirohaquiz.R
 import com.yiqiu.shirohaquiz.state.QuizRepository
+import com.yiqiu.shirohaquiz.ui.screens.LocalWallpaperSlot
+import com.yiqiu.shirohaquiz.ui.screens.WallpaperSlot
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaColors
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaDimens
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaMotion
@@ -165,7 +167,10 @@ fun GlassCard(
             .fillMaxWidth()
             .cardRiseMotion(animated && QuizRepository.cardAnimationEnabled),
         shape = RoundedCornerShape(ShirohaRadius.Lg),
-        colors = CardDefaults.cardColors(containerColor = ShirohaColors.CardSoft),
+        colors = CardDefaults.cardColors(
+            containerColor = if (LocalWallpaperSlot.current == WallpaperSlot.HOME)
+                ShirohaColors.CardSoft.copy(alpha = .76f) else ShirohaColors.CardSoft
+        ),
         border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSoft),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {

@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.yiqiu.shirohaquiz.ui.screens.LocalWallpaperSlot
 
 @Composable
 internal fun StudySessionHeader(
@@ -47,7 +48,8 @@ internal fun StudySessionHeader(
 
 @Composable
 internal fun StudySessionFooter(actions: @Composable RowScope.() -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surface) {
+    val surface = MaterialTheme.colorScheme.surface
+    Surface(color = if (LocalWallpaperSlot.current == null) surface else surface.copy(alpha = .80f)) {
         Column {
             HorizontalDivider()
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),

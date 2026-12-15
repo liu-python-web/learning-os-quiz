@@ -162,7 +162,7 @@ private fun HomeLink(title: String, subtitle: String?, icon: ImageVector, onClic
         supportingContent = supporting,
         leadingContent = { Icon(icon, contentDescription = null) },
         trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+        colors = ListItemDefaults.colors(containerColor = wallpaperRowColor()),
         modifier = Modifier.clickable(onClick = onClick).heightIn(min = 48.dp)
     )
 }

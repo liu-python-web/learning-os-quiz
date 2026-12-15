@@ -9,6 +9,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Icon
@@ -18,6 +21,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
@@ -29,10 +35,12 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import com.yiqiu.shirohaquiz.R
 import kotlinx.coroutines.Dispatchers
@@ -80,7 +88,7 @@ internal enum class IconStyle(val label: String) {
 
 private const val APPEARANCE_PREFS = "learning_os_appearance"
 internal enum class WallpaperSlot(val token: String, val label: String, val defaultOpacity: Int, val maxOpacity: Int) {
-    HOME("home", "学习首页壁纸", 20, 50),
+    HOME("home", "全局壁纸", 20, 50),
     PRACTICE("practice", "普通练习壁纸", 12, 30);
     val choiceKey get() = "${token}_wallpaper"
     val opacityKey get() = "${token}_wallpaper_opacity"
@@ -115,6 +123,8 @@ private fun rememberAppearanceChoice(key: String, default: String): Pair<Mutable
 
 @Composable
 internal fun AppearanceExtraSettings() {
+    Text("全局壁纸覆盖所有页面。普通练习单独设置，关闭后使用纯色背景。",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     WallpaperSlot.entries.forEach { WallpaperOptions(it) }
     val (icons, setIcons) = rememberAppearanceChoice(ICON_STYLE, IconStyle.ORIGINAL.name)
     val selectedIcons = IconStyle.entries.firstOrNull { it.name == icons.value } ?: IconStyle.ORIGINAL
@@ -190,20 +200,48 @@ private fun WallpaperOptions(slot: WallpaperSlot) {
     }
 }
 
-// Only the painted layer is translucent; the scrolling foreground is a sibling.
+internal val LocalWallpaperSlot = staticCompositionLocalOf<WallpaperSlot?> { null }
+
 @Composable
-internal fun PageWallpaper(slot: WallpaperSlot, modifier: Modifier) {
+internal fun wallpaperRowColor(): Color = MaterialTheme.colorScheme.background.let {
+    if (LocalWallpaperSlot.current == null) it else it.copy(alpha = .44f)
+}
+
+// Keep the image and edge treatment below the entire window, never fade the content tree.
+@Composable
+internal fun WallpaperHost(slot: WallpaperSlot, content: @Composable (Boolean) -> Unit) {
     val (choice, _) = rememberAppearanceChoice(slot.choiceKey, HomeWallpaper.OFF.name)
-    val selected = wallpaperChoice(choice.value)
-    if (selected == HomeWallpaper.OFF) return
     val (opacity, _) = rememberAppearanceChoice(slot.opacityKey, slot.defaultOpacity.toString())
+    val selected = wallpaperChoice(choice.value)
     val alpha = slot.opacity(opacity.value) / 100f
-    val imageModifier = modifier.clipToBounds()
-    val resource = selected.resource
-    if (resource != null) {
-        Image(painterResource(resource), null, imageModifier, contentScale = ContentScale.Crop, alpha = alpha)
-    } else {
-        CustomWallpaper(slot, imageModifier, alpha)
+    val enabled = selected != HomeWallpaper.OFF && alpha > 0f
+    val base = MaterialTheme.colorScheme.background
+    Box(Modifier.fillMaxSize().background(base)) {
+        if (enabled) {
+            val image = Modifier.matchParentSize().clipToBounds().testTag("wallpaper:${slot.token}")
+            val resource = selected.resource
+            if (resource != null) {
+                Image(painterResource(resource), null, image, contentScale = ContentScale.Crop, alpha = alpha)
+            } else {
+                key(slot) { CustomWallpaper(slot, image, alpha) }
+            }
+            // Preserve the edges of the scene while protecting system icons and page headings.
+            val veil = remember(base, alpha) {
+                // The effective image opacity remains monotonic up to the slider maximum.
+                val guard = if (base.luminance() < .4f) .85f else .65f
+                val center = guard * (alpha - .18f).coerceAtLeast(0f) / (alpha + .15f)
+                Brush.verticalGradient(
+                    0f to base.copy(alpha = .66f),
+                    .16f to base.copy(alpha = center),
+                    .84f to base.copy(alpha = center),
+                    1f to base.copy(alpha = .58f)
+                )
+            }
+            Box(Modifier.matchParentSize().background(veil))
+        }
+        CompositionLocalProvider(LocalWallpaperSlot provides slot.takeIf { enabled }) {
+            content(enabled)
+        }
     }
 }
 
