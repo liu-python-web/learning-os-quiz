@@ -1462,8 +1462,7 @@ object QuizRepository {
 
     internal fun practiceResumeInfo(bankId: String): PracticeResumeInfo? {
         val checkpoint = practiceCheckpoints[bankId] ?: return null
-        val done = if (checkpoint.recite) checkpoint.index + 1 else
-            (checkpoint.results.map { "$bankId#${it.question.id}" } + checkpoint.drafts.keys).toSet().size
+        val done = if (checkpoint.recite) checkpoint.index + 1 else checkpoint.results.size
         return PracticeResumeInfo(done.coerceAtMost(checkpoint.questionIds.size), checkpoint.questionIds.size,
             activeCheckpointBank == bankId || checkpoint.resolveQuestions(bankId) != null)
     }

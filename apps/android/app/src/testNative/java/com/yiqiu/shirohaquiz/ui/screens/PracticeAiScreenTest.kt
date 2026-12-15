@@ -3,6 +3,7 @@ package com.yiqiu.shirohaquiz.ui.screens
 import android.content.Context
 import android.net.ConnectivityManager
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.yiqiu.shirohaquiz.ai.LocalAiServer
@@ -100,7 +101,8 @@ class PracticeAiScreenTest {
         ui.onNode(hasText(label) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
 
     private fun ask(text: String) =
-        ui.onNode(hasText("你的问题") and hasSetTextAction()).performTextInput(text)
+        ui.onNode(hasText("你的问题") and hasSetTextAction())
+            .performSemanticsAction(SemanticsActions.SetText) { setText -> setText(AnnotatedString(text)) }
 
     private fun waitForText(text: String) =
         ui.waitUntil(10000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
