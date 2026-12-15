@@ -28,48 +28,59 @@ internal fun PracticeKnowledgeHeader(
     expanded: Boolean, sessionKey: String, bank: QuizBank?, question: Question, onOpen: () -> Unit
 ) {
     key(sessionKey, bank?.id, question.id) {
-        var editing by rememberSaveable { mutableStateOf(false) }
-        var draft by rememberSaveable { mutableStateOf("") }
-        var message by rememberSaveable { mutableStateOf("") }
-        var saving by remember { mutableStateOf(false) }
-        val scope = rememberCoroutineScope()
-        val context = LocalContext.current
-        val notebook = remember(context) { KnowledgeNotebook(context) }
-        if (!expanded) return@key
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("解析", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
-            if (!editing) {
-                TextButton(onClick = {
-                    onOpen()
-                    message = ""
-                    editing = true
-                }) { Text("记知识点") }
-            }
+        PracticeKnowledgeEditor(expanded, bank, question, onOpen)
+    }
+}
+
+@Composable
+private fun PracticeKnowledgeEditor(
+    expanded: Boolean,
+    bank: QuizBank?,
+    question: Question,
+    onOpen: () -> Unit
+) {
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var draft by rememberSaveable { mutableStateOf("") }
+    var message by rememberSaveable { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val notebook = remember(context) { KnowledgeNotebook(context) }
+    if (!expanded) return
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("解析", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+        if (!editing) {
+            TextButton(onClick = {
+                onOpen()
+                message = ""
+                editing = true
+            }) { Text("记知识点") }
         }
-        if (editing) {
-            val chapter = question.category.trim().ifBlank { "未分类" }
-            Text("关联本题 · ${bank?.name ?: "未关联题库"} · $chapter",
-                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { if (it.length <= 2000) { draft = it; message = "" } },
-                enabled = !saving,
-                label = { Text("我的理解") },
-                placeholder = { Text("这道题的关键是什么？下次怎么判断？") },
-                supportingText = { Text("${draft.length} / 2000") },
-                minLines = 2, maxLines = 6, modifier = Modifier.fillMaxWidth()
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = !saving, onClick = {
-                    editing = false
-                    draft = ""
-                    message = ""
-                }) { Text("取消") }
-                Button(enabled = draft.isNotBlank() && !saving, onClick = {
-                    if (saving) return@Button
-                    val point = KnowledgeFormat.fromPractice(bank, question, draft) ?: return@Button
+    }
+    if (editing) {
+        val chapter = question.category.trim().ifBlank { "未分类" }
+        Text("关联本题 · ${bank?.name ?: "未关联题库"} · $chapter",
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        OutlinedTextField(
+            value = draft,
+            onValueChange = { if (it.length <= 2000) { draft = it; message = "" } },
+            enabled = !saving,
+            label = { Text("我的理解") },
+            placeholder = { Text("这道题的关键是什么？下次怎么判断？") },
+            supportingText = { Text("${draft.length} / 2000") },
+            minLines = 2, maxLines = 6, modifier = Modifier.fillMaxWidth()
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically) {
+            TextButton(enabled = !saving, onClick = {
+                editing = false
+                draft = ""
+                message = ""
+            }) { Text("取消") }
+            Button(enabled = draft.isNotBlank() && !saving, onClick = {
+                val point = KnowledgeFormat.fromPractice(bank, question, draft)
+                if (!saving && point != null) {
                     saving = true
                     scope.launch {
                         try {
@@ -85,12 +96,12 @@ internal fun PracticeKnowledgeHeader(
                             saving = false
                         }
                     }
-                }) { Text(if (saving) "保存中…" else "保存知识点") }
-            }
+                }
+            }) { Text(if (saving) "保存中…" else "保存知识点") }
         }
-        if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.primary,
-            style = MaterialTheme.typography.bodySmall)
     }
+    if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.bodySmall)
 }
 
 /** A read-only lookup: never start a new session, move the user's checkpoint, or grade a question. */
