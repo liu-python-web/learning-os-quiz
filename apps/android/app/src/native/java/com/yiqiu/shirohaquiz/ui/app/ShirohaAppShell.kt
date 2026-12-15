@@ -45,6 +45,8 @@ import com.yiqiu.shirohaquiz.ui.screens.WebDavBackupScreen
 import com.yiqiu.shirohaquiz.ui.screens.ExamScreen
 import com.yiqiu.shirohaquiz.ui.screens.FavoriteScreen
 import com.yiqiu.shirohaquiz.ui.screens.StyledNavigationIcon
+import com.yiqiu.shirohaquiz.ui.screens.PageWallpaper
+import com.yiqiu.shirohaquiz.ui.screens.WallpaperSlot
 import com.yiqiu.shirohaquiz.ui.screens.rememberNavigationIconStyle
 import com.yiqiu.shirohaquiz.ui.screens.HomeScreen
 import com.yiqiu.shirohaquiz.ui.screens.ImportScreen
@@ -227,6 +229,13 @@ internal fun ShirohaAppShell(
         }) { innerPadding ->
             Row(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding).imePadding()) {
                 Box(Modifier.weight(1f).fillMaxSize()) {
+                    when (currentTab) {
+                        MainTab.Home -> PageWallpaper(WallpaperSlot.HOME, Modifier.matchParentSize())
+                        MainTab.Practice -> if (QuizRepository.practiceQuestions.isNotEmpty()) {
+                            PageWallpaper(WallpaperSlot.PRACTICE, Modifier.matchParentSize())
+                        }
+                        else -> Unit
+                    }
                     val route = currentRoute()
                     val stateKey = if (route.tab == MainTab.Practice || route.tab == MainTab.PracticeQuickEdit) {
                         route.encode() + ":" + QuizRepository.practiceOptionShuffleSeed

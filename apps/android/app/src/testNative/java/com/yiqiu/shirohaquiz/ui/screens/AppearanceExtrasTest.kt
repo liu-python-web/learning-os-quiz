@@ -2,6 +2,9 @@ package com.yiqiu.shirohaquiz.ui.screens
 
 import android.content.Context
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -30,7 +33,9 @@ class AppearanceExtrasTest {
                 SideEffect { active = style }
                 Column {
                     AppearanceExtraSettings()
-                    HomeWallpaperBanner()
+                    Box(Modifier.fillMaxSize()) {
+                        PageWallpaper(WallpaperSlot.HOME, Modifier.matchParentSize())
+                    }
                 }
             }
         }
@@ -41,14 +46,27 @@ class AppearanceExtrasTest {
         ui.onNodeWithText("学习首页壁纸：不使用").performClick()
         ui.onNodeWithText("暖白等高线").performClick()
         ui.onNodeWithText("学习首页壁纸：暖白等高线").assertExists()
+        ui.onNodeWithText("普通练习壁纸：不使用").performClick()
+        ui.onNodeWithText("深蓝蓝图").performClick()
+        ui.onNodeWithText("学习首页壁纸：暖白等高线").assertExists()
+        ui.onNodeWithText("普通练习壁纸：深蓝蓝图").assertExists()
+        ui.onNodeWithText("普通练习壁纸不透明度：12%").assertExists()
         ui.runOnIdle {
+            assertEquals("BLUEPRINT", prefs.getString("practice_wallpaper", null))
             assertEquals("CONTOUR", prefs.getString("home_wallpaper", null))
             assertEquals("BLUEPRINT", prefs.getString("navigation_icon_style", null))
-            assertEquals(2, prefs.all.size)
+            assertEquals(3, prefs.all.size)
         }
         ui.onNodeWithText("底部图标风格：线框蓝图").performClick()
         ui.onNodeWithText("原版").performClick()
         ui.runOnIdle { assertEquals(IconStyle.ORIGINAL, active) }
+    }
+
+    @Test fun opacityDefaultsAndPracticeMaximumAreBounded() {
+        assertEquals(20, WallpaperSlot.HOME.opacity("not a number"))
+        assertEquals(12, WallpaperSlot.PRACTICE.opacity(""))
+        assertEquals(30, WallpaperSlot.PRACTICE.opacity("100"))
+        assertEquals(0, WallpaperSlot.PRACTICE.opacity("-1"))
     }
 
     @Test fun allFourDestinationsHaveDistinctVectorsInEveryNewStyle() {

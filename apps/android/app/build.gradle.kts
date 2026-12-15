@@ -142,10 +142,10 @@ android {
 
 androidComponents {
     onVariants(selector().withFlavor("variant" to "native").withBuildType("debug")) { variant ->
-        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug.features")
+        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug.features.wallpaper")
         variant.outputs.forEach {
-            it.versionName.set("$nativeVersionName-learning-tools-preview")
-            it.versionCode.set(11)
+            it.versionName.set("$nativeVersionName-wallpaper-preview")
+            it.versionCode.set(12)
         }
     }
 

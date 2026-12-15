@@ -2,35 +2,50 @@ package com.yiqiu.shirohaquiz.ui.screens
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.LruCache
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.dp
 import com.yiqiu.shirohaquiz.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 internal enum class HomeWallpaper(val label: String, @DrawableRes val resource: Int?) {
     OFF("不使用", null),
     BLUEPRINT("深蓝蓝图", R.drawable.wall_blueprint),
     CONTOUR("暖白等高线", R.drawable.wall_contour),
-    HILLS("青绿层峦", R.drawable.wall_hills)
+    HILLS("青绿层峦", R.drawable.wall_hills),
+    CUSTOM("自定义图片", null)
 }
 
 internal enum class IconStyle(val label: String) {
@@ -64,7 +79,18 @@ internal enum class IconStyle(val label: String) {
 }
 
 private const val APPEARANCE_PREFS = "learning_os_appearance"
-private const val WALLPAPER = "home_wallpaper"
+internal enum class WallpaperSlot(val token: String, val label: String, val defaultOpacity: Int, val maxOpacity: Int) {
+    HOME("home", "学习首页壁纸", 20, 50),
+    PRACTICE("practice", "普通练习壁纸", 12, 30);
+    val choiceKey get() = "${token}_wallpaper"
+    val opacityKey get() = "${token}_wallpaper_opacity"
+    val revisionKey get() = "${token}_wallpaper_revision"
+
+    fun opacity(stored: String): Int = (stored.toIntOrNull() ?: defaultOpacity).coerceIn(0, maxOpacity)
+}
+
+private fun wallpaperChoice(stored: String): HomeWallpaper =
+    HomeWallpaper.entries.firstOrNull { it.name == stored } ?: HomeWallpaper.OFF
 private const val ICON_STYLE = "navigation_icon_style"
 
 @Composable
@@ -89,18 +115,9 @@ private fun rememberAppearanceChoice(key: String, default: String): Pair<Mutable
 
 @Composable
 internal fun AppearanceExtraSettings() {
-    val (wallpaper, setWallpaper) = rememberAppearanceChoice(WALLPAPER, HomeWallpaper.OFF.name)
+    WallpaperSlot.entries.forEach { WallpaperOptions(it) }
     val (icons, setIcons) = rememberAppearanceChoice(ICON_STYLE, IconStyle.ORIGINAL.name)
-    val selectedWallpaper = HomeWallpaper.entries.firstOrNull { it.name == wallpaper.value } ?: HomeWallpaper.OFF
     val selectedIcons = IconStyle.entries.firstOrNull { it.name == icons.value } ?: IconStyle.ORIGINAL
-    PracticeFilterChoice(
-        name = "学习首页壁纸",
-        selected = selectedWallpaper.name,
-        values = HomeWallpaper.entries.map { it.name },
-        label = { HomeWallpaper.valueOf(it).label },
-        onSelect = { if (it != null) setWallpaper(it) },
-        showAll = false
-    )
     PracticeFilterChoice(
         name = "底部图标风格",
         selected = selectedIcons.name,
@@ -112,15 +129,101 @@ internal fun AppearanceExtraSettings() {
 }
 
 @Composable
-internal fun HomeWallpaperBanner() {
-    val (wallpaper, _) = rememberAppearanceChoice(WALLPAPER, HomeWallpaper.OFF.name)
-    val resource = HomeWallpaper.entries.firstOrNull { it.name == wallpaper.value }?.resource ?: return
-    Image(
-        painter = painterResource(resource),
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(18.dp))
-    )
+private fun WallpaperOptions(slot: WallpaperSlot) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val (choice, setChoice) = rememberAppearanceChoice(slot.choiceKey, HomeWallpaper.OFF.name)
+    val (opacity, setOpacity) = rememberAppearanceChoice(slot.opacityKey, slot.defaultOpacity.toString())
+    val (revision, setRevision) = rememberAppearanceChoice(slot.revisionKey, "0")
+    val selected = wallpaperChoice(choice.value)
+    val draft = remember(slot, opacity.value) { mutableStateOf(slot.opacity(opacity.value).toFloat()) }
+    val loading = remember(slot) { mutableStateOf(false) }
+    val error = remember(slot) { mutableStateOf(false) }
+    fun pick(uri: Uri) {
+        loading.value = true
+        error.value = false
+        scope.launch {
+            try {
+                if (WallpaperImageStore.importImage(context, uri, slot.token)) {
+                    setRevision(java.util.UUID.randomUUID().toString())
+                    setChoice(HomeWallpaper.CUSTOM.name)
+                } else error.value = true
+            } finally {
+                loading.value = false
+            }
+        }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && !loading.value) pick(uri)
+    }
+    Column {
+        PracticeFilterChoice(
+            name = slot.label,
+            selected = selected.name,
+            values = HomeWallpaper.entries.map { it.name },
+            label = { HomeWallpaper.valueOf(it).label },
+            onSelect = { value ->
+                if (!loading.value && value != null) {
+                    error.value = false
+                    if (value != HomeWallpaper.CUSTOM.name) setChoice(value)
+                    else if (revision.value != "0" && WallpaperImageStore.file(context, slot.token).isFile) setChoice(value)
+                    else picker.launch("image/*")
+                }
+            },
+            showAll = false
+        )
+        if (selected == HomeWallpaper.CUSTOM) {
+            TextButton(onClick = { picker.launch("image/*") }, enabled = !loading.value) { Text("更换自定义图片") }
+        }
+        if (loading.value) Text("正在载入图片…")
+        if (error.value) Text("图片无法使用，已保留原设置。")
+        if (selected != HomeWallpaper.OFF) {
+            Text("${slot.label}不透明度：${draft.value.roundToInt()}%")
+            Slider(
+                modifier = Modifier.fillMaxWidth(),
+                value = draft.value,
+                onValueChange = { draft.value = it },
+                onValueChangeFinished = { setOpacity(draft.value.roundToInt().toString()) },
+                valueRange = 0f..slot.maxOpacity.toFloat()
+            )
+        }
+    }
+}
+
+// Only the painted layer is translucent; the scrolling foreground is a sibling.
+@Composable
+internal fun PageWallpaper(slot: WallpaperSlot, modifier: Modifier) {
+    val (choice, _) = rememberAppearanceChoice(slot.choiceKey, HomeWallpaper.OFF.name)
+    val selected = wallpaperChoice(choice.value)
+    if (selected == HomeWallpaper.OFF) return
+    val (opacity, _) = rememberAppearanceChoice(slot.opacityKey, slot.defaultOpacity.toString())
+    val alpha = slot.opacity(opacity.value) / 100f
+    val imageModifier = modifier.clipToBounds()
+    val resource = selected.resource
+    if (resource != null) {
+        Image(painterResource(resource), null, imageModifier, contentScale = ContentScale.Crop, alpha = alpha)
+    } else {
+        CustomWallpaper(slot, imageModifier, alpha)
+    }
+}
+
+private val wallpaperCache = object : LruCache<String, ImageBitmap>(12 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+}
+
+@Composable
+private fun CustomWallpaper(slot: WallpaperSlot, modifier: Modifier, alpha: Float) {
+    val context = LocalContext.current.applicationContext
+    val (revision, _) = rememberAppearanceChoice(slot.revisionKey, "0")
+    val cacheKey = "${slot.token}:${revision.value}"
+    val bitmap = produceState<ImageBitmap?>(wallpaperCache.get(cacheKey), cacheKey) {
+        val result = wallpaperCache.get(cacheKey) ?: withContext(Dispatchers.IO) {
+            val path = WallpaperImageStore.file(context, slot.token)
+            BitmapFactory.decodeFile(path.absolutePath)?.asImageBitmap()
+        }?.also { wallpaperCache.put(cacheKey, it) }
+        value = result
+    }.value
+    if (bitmap != null) Image(bitmap, null, modifier, contentScale = ContentScale.Crop, alpha = alpha)
 }
 
 @Composable
