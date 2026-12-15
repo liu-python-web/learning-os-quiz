@@ -32,6 +32,8 @@ jobs:
           cache-read-only: false
 
       - name: Run JVM tests
+        env:
+          JAVA_TOOL_OPTIONS: '-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2'
         working-directory: apps/android
         shell: bash
         run: |
