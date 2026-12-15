@@ -69,6 +69,7 @@ fun BankDetailScreen(
     bankId: String?,
     onBack: () -> Unit,
     onGoPractice: () -> Unit,
+    onResumePractice: () -> Unit,
     onOpenPracticeSession: () -> Unit,
     onGoExam: () -> Unit,
     onOpenReview: () -> Unit
@@ -143,20 +144,37 @@ fun BankDetailScreen(
             return
         }
 
-        val hasPractice = QuizRepository.practiceQuestions.isNotEmpty()
+        val checkpoint = QuizRepository.practiceResumeInfo(bank.id)
+        var confirmNewPractice by rememberSaveable(bank.id) { mutableStateOf(false) }
         val examRunning = QuizRepository.examQuestions.isNotEmpty() && !QuizRepository.examFinished
         val isScope = QuizRepository.practiceScopeType == QuizRepository.PRACTICE_SCOPE_BANK &&
             QuizRepository.practiceScopeValue == bank.id
         Text(listOf("${bank.questions.size} 题", if (isScope) "当前练习范围" else null).filterNotNull().joinToString(" · "),
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (hasPractice && QuizRepository.currentPracticeSourceBank()?.id != bank.id) {
-            Text("有进行中的练习，可先返回该会话。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (checkpoint?.canResume == true) {
+            Button(
+                onClick = onResumePractice,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+            ) { Text("继续上次 · ${checkpoint.done}/${checkpoint.total}") }
+        } else if (checkpoint != null) {
+            Text("部分题目已修改或删除，无法继续这次练习。新开时会保留已提交的作答。")
         }
-        Button(
-            onClick = onGoPractice,
-            enabled = hasPractice || QuizRepository.practiceAvailableQuestionCount(bank) > 0,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-        ) { Text(if (hasPractice) "继续练习" else "开始练习") }
+        OutlinedButton(
+            onClick = { if (checkpoint == null) onGoPractice() else confirmNewPractice = true },
+            enabled = QuizRepository.practiceAvailableQuestionCount(bank) > 0,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        ) { Text("新开练习") }
+        if (confirmNewPractice) {
+            AlertDialog(
+                onDismissRequest = { confirmNewPractice = false },
+                title = { Text("新开练习？") },
+                text = { Text("已提交的作答会记入学习记录，错题和收藏不受影响。上次未提交的草稿将被替换。") },
+                confirmButton = {
+                    TextButton(onClick = { confirmNewPractice = false; onGoPractice() }) { Text("确认新开练习") }
+                },
+                dismissButton = { TextButton(onClick = { confirmNewPractice = false }) { Text("取消") } }
+            )
+        }
         OutlinedButton(
             onClick = { showPracticeFilter = true },
             enabled = QuizRepository.practiceAvailableQuestionCount(bank) > 0,

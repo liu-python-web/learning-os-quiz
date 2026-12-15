@@ -235,6 +235,7 @@ object QuizRepository {
     private const val KEY_PRACTICE_PREFERRED_CUSTOM_COUNT = "practice_preferred_custom_count"
     private const val KEY_PRACTICE_PREFERRED_ORDER_MODE = "practice_preferred_order_mode"
     private const val KEY_PRACTICE_SEQUENTIAL_PROGRESS = "practice_sequential_progress"
+    private const val KEY_PRACTICE_CHECKPOINTS = "practice_bank_checkpoints_v1"
     private const val KEY_PRACTICE_RECITE_SEQUENTIAL_PROGRESS = "practice_recite_sequential_progress"
     private const val KEY_PRACTICE_PREFERRED_TYPE_NAMES = "practice_preferred_type_names"
     private const val KEY_PRACTICE_PREFERRED_MODE = "practice_preferred_mode"
@@ -432,6 +433,39 @@ object QuizRepository {
     private val practiceReciteSequentialProgress = mutableStateMapOf<String, Int>()
     private val practiceQuestionBankIds = mutableStateMapOf<String, String>()
     private var practiceQuestionSessionKeys by mutableStateOf<List<String>>(emptyList())
+    internal data class PracticeResumeInfo(val done: Int, val total: Int, val canResume: Boolean)
+
+    private data class PracticeCheckpoint(
+        val id: String,
+        val questionIds: List<String>,
+        val questionSignatures: List<Int>,
+        val index: Int,
+        val sourceLabel: String,
+        val scopeName: String?,
+        val elapsedMs: Long,
+        val savedAt: Long,
+        val recite: Boolean,
+        val shuffle: Boolean,
+        val seed: Long,
+        val mode: String,
+        val groupSize: Int,
+        val groupStart: Int,
+        val groupSubmitted: Boolean,
+        val drafts: Map<String, List<String>>,
+        val results: List<StudyQuestionResult>,
+        val sequentialKey: String?,
+        val sequentialStart: Int?,
+        val sequentialNext: Int?,
+        val sequentialRecite: Boolean
+    )
+
+    private val practiceCheckpoints = mutableStateMapOf<String, PracticeCheckpoint>()
+    private var activeCheckpointBank by mutableStateOf<String?>(null)
+    private var activeCheckpointId by mutableStateOf<String?>(null)
+    private var checkpointShuffle by mutableStateOf(false)
+    val hasActivePracticeCheckpoint: Boolean get() = activeCheckpointBank != null
+    val activePracticeOptionShuffleEnabled: Boolean
+        get() = if (hasActivePracticeCheckpoint) checkpointShuffle else practiceOptionShuffleEnabled
     private var practiceStartedAt by mutableStateOf<Long?>(null)
     private var practiceSessionReciteMode by mutableStateOf(false)
     val isPracticeReciteMode: Boolean get() =
@@ -486,7 +520,7 @@ object QuizRepository {
         val banksJson = runCatching { prefs.getString(KEY_BANKS, null) }.reportDataReadFailure().getOrThrow()
         val restoredBanks = runCatching { parseBanksJson(banksJson) }.reportDataReadFailure().getOrDefault(emptyList())
         val restoredWrongBook = runCatching {
-            parseWrongBookJson(prefs.getString(KEY_WRONG_BOOK, null))
+            parseWrongBookJson(prefs.getString(KEY_WRONG_BOOK, null), readPendingSelfAssessments = true)
         }.reportDataReadFailure().getOrDefault(emptyList())
         val restoredSlashedQuestions = runCatching {
             parseSlashedQuestionsJson(prefs.getString(KEY_SLASHED_QUESTIONS, null))
@@ -674,6 +708,7 @@ object QuizRepository {
         practiceSequentialProgress.putAll(sanitizeSequentialProgress(restoredSequentialProgress, sanitizedRestoredBanks))
         practiceReciteSequentialProgress.putAll(sanitizeSequentialProgress(restoredReciteSequentialProgress, sanitizedRestoredBanks))
         studyRecords.addAll(migratedStudyRecords)
+        loadPracticeCheckpoints(prefs.getString(KEY_PRACTICE_CHECKPOINTS, null))
         val questionIdIntegrityChanged = needsQuestionIdIntegrityMigration && (
             restoredBankRepairs.any { it.idChanged } ||
                 migratedWrongBook != restoredWrongBook ||
@@ -816,6 +851,8 @@ object QuizRepository {
         val removedGroupName = normalizeBankGroupName(removingBank.groupName)
         val removingActive = activeBankId == bankId
         banks.removeAll { it.id == bankId }
+        practiceCheckpoints.remove(bankId)
+        if (activeCheckpointBank == bankId) activeCheckpointBank = null
         wrongBook.removeAll { it.bankId == bankId }
         slashedQuestions.removeAll { it.bankId == bankId }
         favoriteQuestions.removeAll { it.bankId == bankId }
@@ -1263,6 +1300,7 @@ object QuizRepository {
             practiceSequentialStartIndex = startIndex
             practiceSequentialUsesReciteProgress = useReciteProgress
             practiceSequentialNextIndexAfterComplete = if (nextIndex >= source.size) 0 else nextIndex
+            persistPracticeCheckpoint()
         }
         return started
     }
@@ -1349,7 +1387,18 @@ object QuizRepository {
         } else {
             filteredItems.take(count)
         }
-        commitSelfAssessmentContributions()
+        val bankCheckpointId = selectedItems.map { it.bankId }.distinct().singleOrNull()
+            ?.takeIf { bankId ->
+                bankId.isNotBlank() && selectedItems.map { it.question.id }.toSet().size == selectedItems.size &&
+                    (sessionScopeType == PRACTICE_SCOPE_BANK ||
+                        (sessionScopeType == null && sourceItems == null && sourceQuestions == null &&
+                            practiceScopeType == PRACTICE_SCOPE_BANK))
+            }
+        leavePracticeForAnotherSession(bankCheckpointId)
+        if (bankCheckpointId != null) archiveReplacedCheckpoint(bankCheckpointId)
+        activeCheckpointBank = bankCheckpointId
+        activeCheckpointId = bankCheckpointId?.let { UUID.randomUUID().toString() }
+        checkpointShuffle = practiceOptionShuffleEnabled
         practiceSessionReciteMode = practiceReciteModeEnabled
         practiceQuestions = selectedItems.map { it.question }
         practiceQuestionSessionKeys = buildPracticeSessionKeys(selectedItems)
@@ -1387,7 +1436,230 @@ object QuizRepository {
         practiceSequentialStartIndex = null
         practiceSequentialUsesReciteProgress = false
         practiceSequentialNextIndexAfterComplete = null
+        if (bankCheckpointId != null) {
+            capturePracticeCheckpoint()
+            persist() // Archive and replacement are saved together.
+        }
         return true
+    }
+
+
+    // Checkpoints are device-local, not part of personal data imports or exports.
+    private fun practiceQuestionSignature(question: Question): Int = listOf(
+        question.type.name, question.question, question.options, question.answer,
+        question.blankAnswers, question.clozeItems
+    ).toString().hashCode()
+
+    private fun PracticeCheckpoint.resolveQuestions(bankId: String): List<Question>? {
+        val bank = banks.firstOrNull { it.id == bankId } ?: return null
+        val indexById = bank.questions.groupBy(Question::id)
+        return questionIds.mapIndexed { index, id ->
+            val question = indexById[id]?.singleOrNull() ?: return null
+            if (practiceQuestionSignature(question) != questionSignatures.getOrNull(index)) return null
+            question
+        }
+    }
+
+    internal fun practiceResumeInfo(bankId: String): PracticeResumeInfo? {
+        val checkpoint = practiceCheckpoints[bankId] ?: return null
+        val done = if (checkpoint.recite) checkpoint.index + 1 else
+            (checkpoint.results.map { "$bankId#${it.question.id}" } + checkpoint.drafts.keys).toSet().size
+        return PracticeResumeInfo(done.coerceAtMost(checkpoint.questionIds.size), checkpoint.questionIds.size,
+            activeCheckpointBank == bankId || checkpoint.resolveQuestions(bankId) != null)
+    }
+
+    internal fun resumeBankPractice(bankId: String): Boolean {
+        if (activeCheckpointBank == bankId && practiceQuestions.isNotEmpty()) return true
+        val checkpoint = practiceCheckpoints[bankId] ?: return false
+        val questions = checkpoint.resolveQuestions(bankId) ?: return false
+        val bank = banks.firstOrNull { it.id == bankId } ?: return false
+        if (questions.isEmpty()) return false
+        leavePracticeForAnotherSession(bankId)
+        activeCheckpointBank = bankId
+        activeCheckpointId = checkpoint.id
+        checkpointShuffle = checkpoint.shuffle
+        practiceScopeType = PRACTICE_SCOPE_BANK
+        practiceScopeValue = bankId
+        practiceQuestions = questions
+        practiceQuestionSessionKeys = buildPracticeSessionKeys(questions.map {
+            PracticeQuestionSource(bank.id, bank.name, bank.groupName, it)
+        })
+        practiceQuestionSessionKeys.forEach { practiceQuestionBankIds[it] = bankId }
+        practiceSourceLabel = checkpoint.sourceLabel
+        practiceSessionScopeName = checkpoint.scopeName
+        practiceSessionScopeType = PRACTICE_SCOPE_BANK
+        practiceOptionShuffleSeed = checkpoint.seed
+        practiceSessionReciteMode = checkpoint.recite
+        practiceMode = normalizePracticeMode(checkpoint.mode)
+        practiceBatchGroupSize = checkpoint.groupSize.coerceIn(1, questions.size)
+        practiceBatchGroupStartIndex = checkpoint.groupStart.coerceIn(questions.indices)
+        practiceBatchSubmitted = checkpoint.groupSubmitted && practiceMode == PRACTICE_MODE_BATCH
+        practiceIndex = checkpoint.index.coerceIn(
+            if (practiceMode == PRACTICE_MODE_BATCH) practiceCurrentBatchStartIndex() else 0,
+            if (practiceMode == PRACTICE_MODE_BATCH) practiceCurrentBatchEndIndex() else questions.lastIndex
+        )
+        val validKeys = practiceQuestionSessionKeys.toSet()
+        checkpoint.results.forEach { saved ->
+            val key = "$bankId#${saved.question.id}"
+            if (key in validKeys && saved.sourceBankId == bankId) {
+                practiceAnswerResults[key] = saved
+                practiceSessionResults[key] = saved.correct
+            }
+        }
+        practiceDraftAnswers.putAll(checkpoint.drafts.filterKeys { it in validKeys })
+        practiceSequentialBankId = checkpoint.sequentialKey
+        practiceSequentialStartIndex = checkpoint.sequentialStart
+        practiceSequentialNextIndexAfterComplete = checkpoint.sequentialNext
+        practiceSequentialUsesReciteProgress = checkpoint.sequentialRecite
+        // Resuming days later must not count the interval between sessions as study.
+        practiceStartedAt = System.currentTimeMillis() - checkpoint.elapsedMs
+        restorePracticeSelectionForCurrentQuestion()
+        persist()
+        return true
+    }
+
+    private fun leavePracticeForAnotherSession(bankId: String?) {
+        if (practiceQuestions.isEmpty()) {
+            resetPracticeState()
+        } else if (!pauseCurrentBankPractice()) {
+            if (bankId != null || practiceAnswerResults.isNotEmpty()) endPracticeSession() else resetPracticeState()
+        }
+    }
+
+    private fun archiveReplacedCheckpoint(bankId: String) {
+        val replaced = practiceCheckpoints.remove(bankId) ?: return
+        commitSelfAssessmentContributions(replaced.id)
+        val id = "practice_${replaced.id}"
+        if (replaced.results.isNotEmpty() && studyRecords.none { it.id == id }) {
+            studyRecords.add(0, StudyRecord(
+                id = id,
+                bankId = bankId,
+                bankName = banks.firstOrNull { it.id == bankId }?.name ?: replaced.scopeName.orEmpty(),
+                source = "练习",
+                title = replaced.sourceLabel,
+                total = replaced.results.size,
+                correct = replaced.results.count { it.isScored && it.correct },
+                timestamp = replaced.savedAt,
+                durationSeconds = (replaced.elapsedMs / 1000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                startedAt = replaced.savedAt - replaced.elapsedMs,
+                questionResults = replaced.results,
+                scopeType = PRACTICE_SCOPE_BANK,
+                scopeName = replaced.scopeName
+            ))
+        }
+    }
+
+    private fun capturePracticeCheckpoint() {
+        val bankId = activeCheckpointBank ?: return
+        val id = activeCheckpointId ?: return
+        if (practiceQuestions.isEmpty() || banks.none { it.id == bankId }) return
+        val now = System.currentTimeMillis()
+        practiceCheckpoints[bankId] = PracticeCheckpoint(
+            id = id,
+            questionIds = practiceQuestions.map(Question::id),
+            questionSignatures = practiceQuestions.map(::practiceQuestionSignature),
+            index = practiceIndex,
+            sourceLabel = practiceSourceLabel,
+            scopeName = practiceSessionScopeName,
+            elapsedMs = (now - (practiceStartedAt ?: now)).coerceAtLeast(0),
+            savedAt = now,
+            recite = practiceSessionReciteMode,
+            shuffle = checkpointShuffle,
+            seed = practiceOptionShuffleSeed,
+            mode = practiceMode,
+            groupSize = practiceBatchGroupSize,
+            groupStart = practiceBatchGroupStartIndex,
+            groupSubmitted = practiceBatchSubmitted,
+            drafts = practiceDraftAnswers.toMap(),
+            results = practiceQuestionSessionKeys.mapNotNull(practiceAnswerResults::get),
+            sequentialKey = practiceSequentialBankId,
+            sequentialStart = practiceSequentialStartIndex,
+            sequentialNext = practiceSequentialNextIndexAfterComplete,
+            sequentialRecite = practiceSequentialUsesReciteProgress
+        )
+    }
+
+    private fun persistPracticeCheckpoint() {
+        if (!hasActivePracticeCheckpoint) return
+        capturePracticeCheckpoint()
+        val context = appContext ?: return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PRACTICE_CHECKPOINTS, encodePracticeCheckpoints())
+            .apply()
+    }
+
+    internal fun encodePracticeCheckpoints(): String = JSONObject().apply {
+        practiceCheckpoints.forEach { (bankId, saved) ->
+            put(bankId, JSONObject().apply {
+                put("id", saved.id)
+                put("questions", JSONArray(saved.questionIds))
+                put("signatures", JSONArray(saved.questionSignatures))
+                put("index", saved.index)
+                put("source", saved.sourceLabel)
+                put("scope", saved.scopeName)
+                put("elapsed", saved.elapsedMs)
+                put("savedAt", saved.savedAt)
+                put("recite", saved.recite)
+                put("shuffle", saved.shuffle)
+                put("seed", saved.seed)
+                put("mode", saved.mode)
+                put("groupSize", saved.groupSize)
+                put("groupStart", saved.groupStart)
+                put("groupSubmitted", saved.groupSubmitted)
+                put("drafts", JSONObject().apply {
+                    saved.drafts.forEach { (key, answer) -> put(key, JSONArray(answer)) }
+                })
+                put("results", studyQuestionResultsToJson(saved.results))
+                put("sequentialKey", saved.sequentialKey)
+                put("sequentialStart", saved.sequentialStart)
+                put("sequentialNext", saved.sequentialNext)
+                put("sequentialRecite", saved.sequentialRecite)
+            })
+        }
+    }.toString()
+
+    internal fun loadPracticeCheckpoints(json: String?) {
+        practiceCheckpoints.clear()
+        if (json.isNullOrBlank()) return
+        val root = runCatching { JSONObject(json) }.reportDataReadFailure().getOrNull() ?: return
+        root.keys().forEach { bankId ->
+            runCatching {
+                val item = root.getJSONObject(bankId)
+                val questions = parseOrderedStringArray(item.getJSONArray("questions"))
+                val signatures = item.getJSONArray("signatures")
+                val id = item.getString("id")
+                if (questions.isEmpty() || questions.size != signatures.length() ||
+                    questions.any(String::isBlank) || questions.toSet().size != questions.size || id.isBlank()
+                ) return@forEach
+                val drafts = item.optJSONObject("drafts") ?: JSONObject()
+                fun optionalIndex(key: String): Int? = item.optInt(key, -1).takeIf { it >= 0 }
+                practiceCheckpoints[bankId] = PracticeCheckpoint(
+                    id = id,
+                    questionIds = questions,
+                    questionSignatures = List(signatures.length()) { signatures.getInt(it) },
+                    index = item.getInt("index"),
+                    sourceLabel = item.optString("source"),
+                    scopeName = item.optString("scope").ifBlank { null },
+                    elapsedMs = item.optLong("elapsed").coerceAtLeast(0),
+                    savedAt = item.optLong("savedAt"),
+                    recite = item.optBoolean("recite"),
+                    shuffle = item.optBoolean("shuffle"),
+                    seed = item.getLong("seed"),
+                    mode = item.optString("mode"),
+                    groupSize = item.optInt("groupSize", 1),
+                    groupStart = item.optInt("groupStart"),
+                    groupSubmitted = item.optBoolean("groupSubmitted"),
+                    drafts = drafts.keys().asSequence().associateWith {
+                        parseOrderedStringArray(drafts.optJSONArray(it))
+                    },
+                    results = parseStudyQuestionResults(item.optJSONArray("results")),
+                    sequentialKey = item.optString("sequentialKey").ifBlank { null },
+                    sequentialStart = optionalIndex("sequentialStart"),
+                    sequentialNext = optionalIndex("sequentialNext"),
+                    sequentialRecite = item.optBoolean("sequentialRecite")
+                )
+            }.reportDataReadFailure()
+        }
     }
 
     private fun practiceHistoryKey(bankId: String, questionId: String): String = "$bankId#$questionId"
@@ -1495,7 +1767,7 @@ object QuizRepository {
             val context = appContext ?: return false
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .putString(KEY_BANKS, banksToJson(banks))
-                .putString(KEY_WRONG_BOOK, wrongBookToJson(wrongBook))
+                .putString(KEY_WRONG_BOOK, wrongBookToJson(wrongBook, includePendingSelfAssessments = true))
                 .putString(KEY_FAVORITE_QUESTIONS, favoriteQuestionsToJson(favoriteQuestions))
                 .apply()
             true
@@ -1617,14 +1889,23 @@ object QuizRepository {
         return true
     }
 
-    fun completePracticeSession() {
-        finishPracticeSessionIfNeeded(advanceSequentialProgress = true)
+    fun completePracticeSession() = endPracticeAndRecord(advanceSequentialProgress = true)
+
+    fun endPracticeSession() = endPracticeAndRecord(advanceSequentialProgress = false)
+
+    private fun endPracticeAndRecord(advanceSequentialProgress: Boolean) {
+        val bankId = activeCheckpointBank
+        finishPracticeSessionIfNeeded(advanceSequentialProgress = advanceSequentialProgress)
+        if (bankId != null) practiceCheckpoints.remove(bankId)
         resetPracticeState()
+        persist()
     }
 
-    fun endPracticeSession() {
-        finishPracticeSessionIfNeeded(advanceSequentialProgress = false)
-        resetPracticeState()
+    internal fun pauseCurrentBankPractice(): Boolean {
+        if (!hasActivePracticeCheckpoint) return false
+        persistPracticeCheckpoint()
+        resetPracticeState(commitAssessments = false)
+        return true
     }
 
     fun canSaveSequentialProgressOnPracticeExit(): Boolean {
@@ -1634,10 +1915,9 @@ object QuizRepository {
     }
 
     fun endPracticeSessionSavingSequentialProgress() {
-        val progressSaved = saveSequentialProgressForPracticeExit()
-        finishPracticeSessionIfNeeded(advanceSequentialProgress = false)
-        resetPracticeState()
-        if (progressSaved) persist()
+        if (pauseCurrentBankPractice()) return
+        saveSequentialProgressForPracticeExit()
+        endPracticeAndRecord(advanceSequentialProgress = false)
     }
 
     fun nextQuestion() {
@@ -1646,6 +1926,7 @@ object QuizRepository {
         val maxIndex = if (practiceMode == PRACTICE_MODE_BATCH) practiceCurrentBatchEndIndex() else questions.lastIndex
         practiceIndex = (practiceIndex + 1).coerceAtMost(maxIndex)
         restorePracticeSelectionForCurrentQuestion()
+        persistPracticeCheckpoint()
     }
 
     fun previousQuestion() {
@@ -1654,6 +1935,7 @@ object QuizRepository {
         val minIndex = if (practiceMode == PRACTICE_MODE_BATCH) practiceCurrentBatchStartIndex() else 0
         practiceIndex = (practiceIndex - 1).coerceAtLeast(minIndex)
         restorePracticeSelectionForCurrentQuestion()
+        persistPracticeCheckpoint()
     }
 
     fun openWrongQuestion(entry: WrongQuestionEntry) {
@@ -1661,6 +1943,7 @@ object QuizRepository {
         val index = bank.questions.indexOfFirst { it.id == entry.question.id }
         if (index >= 0) {
             activeBankId = bank.id
+            leavePracticeForAnotherSession(null)
             practiceQuestions = listOf(bank.questions[index])
             practiceSourceLabel = "错题本"
             practiceIndex = 0
@@ -1932,7 +2215,7 @@ object QuizRepository {
             answer.map { it.trim() }.filter { it.isNotBlank() }
         }
         selectedAnswer = normalizedAnswer
-        if ((practiceMode == PRACTICE_MODE_BATCH && !practiceBatchSubmitted) || question?.type == QuestionType.SHORT) {
+        if (hasActivePracticeCheckpoint || (practiceMode == PRACTICE_MODE_BATCH && !practiceBatchSubmitted) || question?.type == QuestionType.SHORT) {
             val sessionKey = currentPracticeSessionKey()
             if (question != null && sessionKey != null && !practiceAnswerResults.containsKey(sessionKey)) {
                 if (normalizedAnswer.none { it.isNotBlank() }) {
@@ -1942,6 +2225,7 @@ object QuizRepository {
                 }
             }
         }
+        persistPracticeCheckpoint()
     }
 
     fun setPracticeNextRequiresResult(context: Context, enabled: Boolean) {
@@ -2374,6 +2658,7 @@ object QuizRepository {
     fun assessCurrentShortAnswer(correct: Boolean?): Boolean {
         if (isPracticeReciteMode) return false
         val sessionKey = currentPracticeSessionKey() ?: return false
+        val pendingKey = selfAssessmentCheckpointKey(sessionKey)
         val submitted = practiceAnswerResults[sessionKey] ?: return false
         if (submitted.question.type != QuestionType.SHORT || submitted.userAnswer.none { it.isNotBlank() }) return false
         if (submitted.selfAssessment == correct) return true
@@ -2388,16 +2673,16 @@ object QuizRepository {
                 // Keep the scheduling and evidence of an independent existing wrong answer.
                 wrongBook[wrongIndex] = wrong.copy(
                     wrongCount = wrong.wrongCount + 1,
-                    pendingSelfAssessmentKeys = wrong.pendingSelfAssessmentKeys + sessionKey
+                    pendingSelfAssessmentKeys = wrong.pendingSelfAssessmentKeys + pendingKey
                 )
             } else if (correct == false) {
                 val bank = banks.firstOrNull { it.id == sourceBankId }
-                addWrongQuestion(bank, submitted.question, submitted.userAnswer, currentPracticeWrongSource(), sessionKey)
-            } else if (wrong != null && sessionKey in wrong.pendingSelfAssessmentKeys) {
+                addWrongQuestion(bank, submitted.question, submitted.userAnswer, currentPracticeWrongSource(), pendingKey)
+            } else if (wrong != null && pendingKey in wrong.pendingSelfAssessmentKeys) {
                 if (wrong.wrongCount <= 1 && wrong.createdByPendingSelfAssessment) wrongBook.removeAt(wrongIndex)
                 else wrongBook[wrongIndex] = wrong.copy(
                     wrongCount = (wrong.wrongCount - 1).coerceAtLeast(0),
-                    pendingSelfAssessmentKeys = wrong.pendingSelfAssessmentKeys - sessionKey
+                    pendingSelfAssessmentKeys = wrong.pendingSelfAssessmentKeys - pendingKey
                 )
             }
         }
@@ -2407,11 +2692,21 @@ object QuizRepository {
         return true
     }
 
-    private fun commitSelfAssessmentContributions() {
+    private fun selfAssessmentCheckpointKey(key: String): String =
+        activeCheckpointId?.let { "$it:$key" } ?: key
+
+    private fun commitSelfAssessmentContributions(checkpointId: String? = activeCheckpointId) {
         for (index in wrongBook.indices) {
             val entry = wrongBook[index]
-            if (entry.pendingSelfAssessmentKeys.isNotEmpty()) {
-                wrongBook[index] = entry.copy(pendingSelfAssessmentKeys = emptySet(), createdByPendingSelfAssessment = false)
+            val remaining = entry.pendingSelfAssessmentKeys.filterNot { key ->
+                if (checkpointId != null) key.startsWith("$checkpointId:") else
+                    practiceCheckpoints.values.none { key.startsWith("${it.id}:") }
+            }.toSet()
+            if (remaining != entry.pendingSelfAssessmentKeys) {
+                wrongBook[index] = entry.copy(
+                    pendingSelfAssessmentKeys = remaining,
+                    createdByPendingSelfAssessment = false
+                )
             }
         }
     }
@@ -2423,7 +2718,9 @@ object QuizRepository {
         if (isPracticeReciteMode || (practiceMode == PRACTICE_MODE_BATCH && !practiceBatchSubmitted)) return null
         val question = currentPracticeQuestion() ?: return null
         val sessionKey = currentPracticeSessionKey() ?: return null
-        if (question.type == QuestionType.SHORT && practiceAnswerResults.containsKey(sessionKey)) return null
+        if ((hasActivePracticeCheckpoint || question.type == QuestionType.SHORT) &&
+            practiceAnswerResults.containsKey(sessionKey)
+        ) return null
         val result = evaluateQuestion(
             question = question,
             userAnswer = selectedAnswer,
@@ -2602,6 +2899,7 @@ object QuizRepository {
         val maxIndex = if (practiceMode == PRACTICE_MODE_BATCH) practiceCurrentBatchEndIndex() else questions.lastIndex
         practiceIndex = index.coerceIn(minIndex, maxIndex)
         restorePracticeSelectionForCurrentQuestion()
+        persistPracticeCheckpoint()
     }
 
     fun preferredPracticeBatchGroupSize(): Int {
@@ -2662,6 +2960,7 @@ object QuizRepository {
         practiceLastResult = null
         practiceBatchSubmitted = false
         restorePracticeSelectionForCurrentQuestion()
+        persistPracticeCheckpoint()
         return true
     }
 
@@ -4731,6 +5030,7 @@ object QuizRepository {
         practiceReciteSequentialProgress.clear()
         studyRecords.clear()
         resetRememberedWrongBookState()
+        practiceCheckpoints.clear()
         activeBankId = null
         resetPracticeState()
         resetExam()
@@ -4746,6 +5046,7 @@ object QuizRepository {
         practiceReciteSequentialProgress.clear()
         studyRecords.clear()
         resetRememberedWrongBookState()
+        practiceCheckpoints.clear()
         activeBankId = null
         resetPracticeState()
         initialized = false
@@ -4810,7 +5111,7 @@ object QuizRepository {
         studyRecords.add(
             0,
             StudyRecord(
-                id = "practice_${now}",
+                id = activeCheckpointId?.let { "practice_$it" } ?: "practice_${now}",
                 bankId = recordBank?.id,
                 bankName = if (isGroupSession) {
                     practiceSessionScopeName ?: practiceSourceLabel.ifBlank { "分组练习" }
@@ -4833,7 +5134,6 @@ object QuizRepository {
         if (advanceSequentialProgress) {
             advanceSequentialProgressAfterComplete()
         }
-        persist()
     }
 
     private fun advanceSequentialProgressAfterComplete() {
@@ -4843,8 +5143,10 @@ object QuizRepository {
         progress[bankId] = nextIndex.coerceAtLeast(0)
     }
 
-    private fun resetPracticeState() {
-        commitSelfAssessmentContributions()
+    private fun resetPracticeState(commitAssessments: Boolean = true) {
+        if (commitAssessments) commitSelfAssessmentContributions()
+        activeCheckpointBank = null
+        activeCheckpointId = null
         practiceQuestions = emptyList()
         practiceSourceLabel = "当前题库"
         practiceIndex = 0
@@ -5812,13 +6114,15 @@ object QuizRepository {
     }
 
     private fun persistPreferences(context: Context) {
+        capturePracticeCheckpoint()
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
+            .putString(KEY_PRACTICE_CHECKPOINTS, encodePracticeCheckpoints())
             .putString(KEY_BANKS, banksToJson(banks))
             .putString(KEY_ACTIVE_BANK_ID, activeBankId)
             .putString(KEY_PRACTICE_SCOPE_TYPE, practiceScopeType)
             .putString(KEY_PRACTICE_SCOPE_VALUE, practiceScopeValue)
-            .putString(KEY_WRONG_BOOK, wrongBookToJson(wrongBook))
+            .putString(KEY_WRONG_BOOK, wrongBookToJson(wrongBook, includePendingSelfAssessments = true))
             .putString(KEY_SLASHED_QUESTIONS, slashedQuestionsToJson(slashedQuestions))
             .putString(KEY_FAVORITE_QUESTIONS, favoriteQuestionsToJson(favoriteQuestions))
             .putString(KEY_STUDY_RECORDS, studyRecordsToJson(studyRecords))
@@ -5899,7 +6203,11 @@ object QuizRepository {
         return bankArray.toString()
     }
 
-    private fun wrongBookToJson(entries: List<WrongQuestionEntry>, assetMapping: MutableMap<String, BackupAsset>? = null): String {
+    private fun wrongBookToJson(
+        entries: List<WrongQuestionEntry>,
+        assetMapping: MutableMap<String, BackupAsset>? = null,
+        includePendingSelfAssessments: Boolean = false
+    ): String {
         val array = JSONArray()
         entries.forEach { entry ->
             val item = JSONObject()
@@ -5918,6 +6226,10 @@ object QuizRepository {
             if (entry.nextReviewAt != null) item.put("nextReviewAt", entry.nextReviewAt)
             item.put("reviewLevel", entry.reviewLevel)
             item.put("status", entry.status)
+            if (includePendingSelfAssessments && entry.pendingSelfAssessmentKeys.isNotEmpty()) {
+                item.put("pendingSelfAssessmentKeys", JSONArray(entry.pendingSelfAssessmentKeys.toList()))
+                item.put("createdByPendingSelfAssessment", entry.createdByPendingSelfAssessment)
+            }
             item.put("question", questionToJson(entry.question, assetMapping))
             array.put(item)
         }
@@ -6024,7 +6336,7 @@ object QuizRepository {
         }
     }
 
-    private fun parseWrongBookJson(text: String?): List<WrongQuestionEntry> {
+    private fun parseWrongBookJson(text: String?, readPendingSelfAssessments: Boolean = false): List<WrongQuestionEntry> {
         if (text.isNullOrBlank()) return emptyList()
         val array = JSONArray(text)
         return buildList {
@@ -6057,7 +6369,10 @@ object QuizRepository {
                         status = normalizedStatus,
                         lastReviewedAt = if (item.has("lastReviewedAt") && !item.isNull("lastReviewedAt")) item.optLong("lastReviewedAt") else null,
                         nextReviewAt = if (item.has("nextReviewAt") && !item.isNull("nextReviewAt")) item.optLong("nextReviewAt") else null,
-                        reviewLevel = item.optInt("reviewLevel", if (normalizedStatus == WrongStatus.MASTERED.label) 2 else 0)
+                        reviewLevel = item.optInt("reviewLevel", if (normalizedStatus == WrongStatus.MASTERED.label) 2 else 0),
+                        pendingSelfAssessmentKeys = if (readPendingSelfAssessments)
+                            parseOrderedStringArray(item.optJSONArray("pendingSelfAssessmentKeys")).toSet() else emptySet(),
+                        createdByPendingSelfAssessment = readPendingSelfAssessments && item.optBoolean("createdByPendingSelfAssessment")
                     )
                 )
             }

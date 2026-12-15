@@ -115,12 +115,14 @@ private fun MathWebText(
     val accessibleText = remember(rawText) {
         AnnotatedString(LatexDisplayFormatter.format(rawText).ifBlank { rawText })
     }
-    var inViewport by remember { mutableStateOf(false) }
+    // Mount on first visibility only. Crossing the viewport edge must not replace the
+    // measured WebView with a different-sized text node or restart the KaTeX page.
+    var wasVisible by remember(rawText) { mutableStateOf(false) }
     val resolvedColor = if (color != Color.Unspecified) color
         else if (style.color != Color.Unspecified) style.color else LocalContentColor.current
     val fallback: @Composable () -> Unit = {
         Text(
-            text = rawText,
+            text = accessibleText.text,
             modifier = Modifier.clearAndSetSemantics {},
             color = color,
             fontSize = fontSize,
@@ -158,12 +160,8 @@ private fun MathWebText(
     }
 
     BoxWithConstraints(modifier.semantics { text = accessibleText }.onGloballyPositioned {
-        inViewport = !it.boundsInWindow().isEmpty
+        if (!wasVisible && !it.boundsInWindow().isEmpty) wasVisible = true
     }) {
-        if (!inViewport) {
-            fallback()
-            return@BoxWithConstraints
-        }
         var engineFailed by remember(context, rawText) { mutableStateOf(false) }
         if (!MathRenderSettings.webViewEngineEnabled || engineFailed ||
             !constraints.hasBoundedWidth || maxWidth < 8.dp
@@ -187,7 +185,19 @@ private fun MathWebText(
         val scrollState = key(rawText) { rememberScrollState() }
 
         Box(Modifier.fillMaxWidth()) {
-            if (result == null) fallback()
+            if (result == null && cachedHeightDp <= 0) {
+                Text(
+                    "正在排版公式…",
+                    modifier = Modifier.clearAndSetSemantics {},
+                    style = style,
+                    color = resolvedColor
+                )
+            }
+            if (!wasVisible) {
+                // Reserve an estimated line so a cold block below the fold can become visible.
+                if (cachedHeightDp > 0) Box(Modifier.height(cachedHeightDp.dp))
+                return@Box
+            }
 
             val overflowWidth = result?.takeIf { it.overflow }?.scrollWidthPx
             val webViewport = if (overflowWidth != null) {

@@ -151,6 +151,7 @@ internal fun ShirohaAppShell(
     }
 
     fun navigateBack() {
+        if (currentTab == MainTab.Practice) QuizRepository.pauseCurrentBankPractice()
         val previous = routeBackStack.lastOrNull()?.let(::decodeRouteSnapshot)
         if (previous != null) {
             routeBackStack = routeBackStack.dropLast(1)
@@ -165,8 +166,13 @@ internal fun ShirohaAppShell(
         else navigateTo(tab)
     }
 
-    fun startBank(bankId: String) {
-        if (QuizRepository.practiceQuestions.isEmpty() && QuizRepository.setPracticeBankScope(context, bankId)) {
+    fun startBank(bankId: String, startFresh: Boolean) {
+        if (!startFresh && QuizRepository.resumeBankPractice(bankId)) {
+            openOrReturnTo(MainTab.Practice)
+            return
+        }
+        if (!startFresh) return
+        if (QuizRepository.setPracticeBankScope(context, bankId)) {
             val available = QuizRepository.activePracticePoolQuestions().size
             if (available > 0) {
                 val rememberSettings = QuizRepository.rememberPracticeSettingsEnabled
@@ -178,6 +184,7 @@ internal fun ShirohaAppShell(
                 QuizRepository.startSequentialPracticeSession(
                     questionCount = count,
                     allowedTypes = QuestionType.entries.toSet(),
+                    startMode = QuizRepository.SEQUENTIAL_START_FIRST,
                     practiceMode = if (QuizRepository.practiceReciteModeEnabled) QuizRepository.PRACTICE_MODE_INSTANT
                     else QuizRepository.preferredPracticeMode
                 )
@@ -295,7 +302,8 @@ internal fun ShirohaAppShell(
                             MainTab.BankDetail -> BankDetailScreen(
                                 bankId = detailBankId,
                                 onBack = { navigateBack() },
-                                onGoPractice = { detailBankId?.let(::startBank) },
+                                onGoPractice = { detailBankId?.let { startBank(it, startFresh = true) } },
+                                onResumePractice = { detailBankId?.let { startBank(it, startFresh = false) } },
                                 onOpenPracticeSession = { openOrReturnTo(MainTab.Practice) },
                                 onGoExam = {
                                     if (QuizRepository.examQuestions.isEmpty() || QuizRepository.examFinished) {

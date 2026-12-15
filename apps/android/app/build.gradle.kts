@@ -144,8 +144,8 @@ androidComponents {
     onVariants(selector().withFlavor("variant" to "native").withBuildType("debug")) { variant ->
         variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug")
         variant.outputs.forEach {
-            it.versionName.set("$nativeVersionName-custom-accent-debug")
-            it.versionCode.set(9)
+            it.versionName.set("$nativeVersionName-practice-stability-debug")
+            it.versionCode.set(10)
         }
     }
 

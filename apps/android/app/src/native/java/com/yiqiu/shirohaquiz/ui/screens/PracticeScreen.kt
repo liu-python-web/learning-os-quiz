@@ -486,10 +486,10 @@ internal fun PracticeScreen(
         val displayOptions = remember(
             currentSessionKey,
             question.options,
-            QuizRepository.practiceOptionShuffleEnabled,
+            QuizRepository.activePracticeOptionShuffleEnabled,
             QuizRepository.practiceOptionShuffleSeed
         ) {
-            practiceDisplayOptions(question, QuizRepository.practiceOptionShuffleEnabled, QuizRepository.practiceOptionShuffleSeed, currentSessionKey)
+            practiceDisplayOptions(question, QuizRepository.activePracticeOptionShuffleEnabled, QuizRepository.practiceOptionShuffleSeed, currentSessionKey)
         }
         val displayAnswerMap = remember(displayOptions) {
             displayOptions.associate { option -> option.originalKey.trim().uppercase() to option.displayKey }
@@ -553,6 +553,13 @@ internal fun PracticeScreen(
         val goToNextUnsubmittedQuestion = {
             nextUnsubmittedIndex?.let(QuizRepository::goToPracticeQuestion)
         }
+        // Resolve live AI state after the delay, not the state captured when the answer was submitted.
+        fun aiFollowUpBlocksAutoNext(questionKey: String): Boolean =
+            listOf(false, true).any { hint ->
+                singleQuestionAiSessions[questionKey to hint]?.let {
+                    it.followUpExpanded || it.loadingAction == SingleQuestionAiLoadingAction.FOLLOW_UP
+                } == true
+            }
         val scheduleInstantAutoNextAfterSubmit: (String, Int, Boolean) -> Unit = { autoNextQuestionId, autoNextIndex, correct ->
             if (correct &&
                 !isBatchPractice &&
@@ -564,6 +571,7 @@ internal fun PracticeScreen(
                 autoNextScope.launch {
                     delay(320)
                     if (!showPracticeAnswerSheet &&
+                        !aiFollowUpBlocksAutoNext(autoNextQuestionId) &&
                         QuizRepository.practiceIndex == autoNextIndex &&
                         QuizRepository.currentPracticeSessionKey() == autoNextQuestionId
                     ) {
@@ -582,6 +590,7 @@ internal fun PracticeScreen(
                 autoNextScope.launch {
                     delay(180)
                     if (!showPracticeAnswerSheet &&
+                        !aiFollowUpBlocksAutoNext(autoNextQuestionId) &&
                         QuizRepository.practiceIndex == autoNextIndex &&
                         QuizRepository.currentPracticeSessionKey() == autoNextQuestionId
                     ) {
@@ -879,7 +888,7 @@ internal fun PracticeScreen(
         }
         val sendSingleQuestionAiFollowUp: () -> Unit = send@{
             val currentAiState = singleQuestionAiSessions[aiSessionKey] ?: SingleQuestionAiSessionState()
-            if (currentAiState.loadingAction != null) return@send
+            if (!currentAiState.followUpExpanded || currentAiState.loadingAction != null) return@send
             val followUp = currentAiState.followUpText.trim()
             val availabilityError = singleQuestionAiAvailabilityError(context)
             if (availabilityError != null || followUp.isBlank()) {
@@ -937,6 +946,7 @@ internal fun PracticeScreen(
                                 SingleQuestionAiChatMessage(isUser = true, content = followUp),
                                 SingleQuestionAiChatMessage(isUser = false, content = followUpResult.reply)
                             )).takeLast(12),
+                            followUpExpanded = false,
                             followUpText = "",
                             loadingAction = null,
                             error = null,
@@ -978,7 +988,9 @@ internal fun PracticeScreen(
         LaunchedEffect(showInkOnDevice, questionInk) {
             if (!showInkOnDevice) questionInk.changeEnabled(false)
         }
-        val questionCardModifier = if (QuizRepository.swipeNavigationEnabled && !questionInk.enabled) {
+        val questionCardModifier = if (QuizRepository.swipeNavigationEnabled && !questionInk.enabled &&
+            !singleQuestionAiSession.followUpExpanded
+        ) {
             Modifier.questionSwipeNavigation(
                 onSwipeLeft = {
                     when {
@@ -1251,7 +1263,9 @@ internal fun PracticeScreen(
 
             if (showExitPracticeConfirm) {
                 PracticeExitConfirmDialog(
-                    canSaveProgress = !isPracticeComplete && QuizRepository.canSaveSequentialProgressOnPracticeExit(),
+                    canSaveProgress = !isPracticeComplete && (QuizRepository.hasActivePracticeCheckpoint ||
+                        QuizRepository.canSaveSequentialProgressOnPracticeExit()),
+                    savesCheckpoint = QuizRepository.hasActivePracticeCheckpoint,
                     reciteMode = isReciteMode,
                     onDismiss = { showExitPracticeConfirm = false },
                     onDirectExit = {
@@ -1264,7 +1278,8 @@ internal fun PracticeScreen(
                     },
                     onSaveAndExit = {
                         showExitPracticeConfirm = false
-                        QuizRepository.endPracticeSessionSavingSequentialProgress()
+                        val paused = QuizRepository.pauseCurrentBankPractice()
+                        if (paused) onBack?.invoke() else QuizRepository.endPracticeSessionSavingSequentialProgress()
                     }
                 )
             }
@@ -1373,6 +1388,7 @@ internal fun PracticeScreen(
                         updateSingleQuestionAiSession { state ->
                             state.copy(
                                 followUpExpanded = !state.followUpExpanded,
+                                followUpText = if (state.followUpExpanded) "" else state.followUpText,
                                 error = null,
                                 saveNotice = null
                             )
@@ -3050,6 +3066,7 @@ private fun UnsubmittedPracticeConfirmDialog(
 @Composable
 private fun PracticeExitConfirmDialog(
     canSaveProgress: Boolean,
+    savesCheckpoint: Boolean,
     reciteMode: Boolean,
     onDismiss: () -> Unit,
     onDirectExit: () -> Unit,
@@ -3061,7 +3078,9 @@ private fun PracticeExitConfirmDialog(
         text = {
             Text(
                 text = if (canSaveProgress) {
-                    if (reciteMode) {
+                    if (savesCheckpoint) {
+                        "保存退出会保留位置和作答草稿。结束练习则将已提交的作答记入学习记录。"
+                    } else if (reciteMode) {
                         "保存退出后，下次背题可从当前位置继续。直接退出不会更新背题进度。"
                     } else {
                         "保存退出后，下次可从当前位置继续。直接退出不会更新顺序进度。"
@@ -3084,7 +3103,7 @@ private fun PracticeExitConfirmDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = onDismiss) { Text("取消") }
                 if (canSaveProgress) {
-                    TextButton(onClick = onDirectExit) { Text("直接退出") }
+                    TextButton(onClick = onDirectExit) { Text(if (savesCheckpoint) "结束练习" else "直接退出") }
                 }
             }
         }
@@ -3409,7 +3428,7 @@ private fun SingleQuestionAiAnalysisPanel(
         } else {
             "AI 请求会把本题题干、选项、作答、参考答案、解析及相关对话发给你配置的服务。"
         }
-        if (!hintOnly || session.followUpExpanded) {
+        if (!hintOnly) {
             Text(disclosure, style = MaterialTheme.typography.bodySmall)
             if (hasImages) Text("本题含图。AI 只收到文字，可能无法判断依赖图像的问题。", style = MaterialTheme.typography.bodySmall)
         }
@@ -3461,7 +3480,7 @@ private fun SingleQuestionAiAnalysisPanel(
             SingleQuestionAiLoadingAction.FOLLOW_UP -> NoticeCard("AI 正在结合原题和对话继续回答，请稍候。", warning = false)
             null -> Unit
         }
-        session.error?.takeIf { it.isNotBlank() }?.let { message ->
+        session.error?.takeIf { it.isNotBlank() && !session.followUpExpanded }?.let { message ->
             NoticeCard(message, warning = true)
         }
         session.saveNotice?.takeIf { it.isNotBlank() }?.let { message ->
@@ -3474,27 +3493,38 @@ private fun SingleQuestionAiAnalysisPanel(
             SingleQuestionAiConversationCard(session.messages)
         }
         if (session.followUpExpanded) {
-            OutlinedTextField(
-                value = session.followUpText,
-                onValueChange = onFollowUpTextChange,
-                label = { Text("你的问题") },
-                placeholder = { Text(if (hintOnly) "例如：我可以先检查哪个条件？" else "例如：这一步为什么成立？") },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 2,
-                maxLines = 5,
-                enabled = !isLoading,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default)
-            )
-            ActionPillButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                text = if (hintOnly) "发送问题 · 仅提示" else "发送问题",
-                primary = session.followUpText.isNotBlank(),
-                enabled = session.followUpText.isNotBlank() && !isLoading,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp),
-                fillWidthContent = true,
-                onClick = onSendFollowUp
+            // A modal keeps the practice footer out of the tap and IME paths.
+            AlertDialog(
+                onDismissRequest = { if (!isLoading) onToggleFollowUp() },
+                title = { Text("问 AI") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(disclosure, style = MaterialTheme.typography.bodySmall)
+                        if (hasImages) Text("本题含图。AI 只收到文字。", style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(
+                            value = session.followUpText,
+                            onValueChange = onFollowUpTextChange,
+                            label = { Text("你的问题") },
+                            placeholder = { Text(if (hintOnly) "例如：我可以先检查哪个条件？" else "例如：这一步为什么成立？") },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 2,
+                            maxLines = 5,
+                            enabled = !isLoading,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default)
+                        )
+                        session.error?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = onSendFollowUp, enabled = session.followUpText.isNotBlank() && !isLoading) {
+                        Text(if (isLoading) "发送中…" else "确定发送")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onToggleFollowUp, enabled = !isLoading) { Text("取消") }
+                }
             )
         }
     }

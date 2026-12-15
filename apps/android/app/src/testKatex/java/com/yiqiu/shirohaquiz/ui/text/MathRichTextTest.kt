@@ -81,7 +81,7 @@ class MathRichTextTest {
     }
 
     @Test
-    fun offscreenPreviewWaitsForViewportBeforeBorrowingAWebView() {
+    fun offscreenPreviewDefersFirstRenderButScrollDoesNotDiscardMeasuredWebView() {
         val scroll = ScrollState(0)
         show {
             Column(Modifier.height(240.dp).verticalScroll(scroll)) {
@@ -93,11 +93,24 @@ class MathRichTextTest {
 
         scroll.dispatchRawDelta(400f)
         frame()
-        requireNotNull(webView())
-
-        scroll.dispatchRawDelta(-400f)
+        val loaded = requireNotNull(webView())
+        val shadow = shadowOf(loaded)
+        pageFinished(shadow, loaded)
+        val firstGeneration = generation(shadow)
+        shadow.lastEvaluatedJavascriptCallback.onReceiveValue("true")
+        report(shadow, firstGeneration, 64)
         frame()
-        assertNull(webView())
+
+        repeat(3) {
+            scroll.dispatchRawDelta(-400f)
+            frame()
+            assertSame(loaded, webView())
+            scroll.dispatchRawDelta(400f)
+            frame()
+            assertSame(loaded, webView())
+            assertEquals(firstGeneration, generation(shadow))
+            assertEquals(64, (loaded.parent as View).measuredHeight)
+        }
     }
 
     @Test

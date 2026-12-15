@@ -42,9 +42,14 @@ class PracticeAiScreenTest {
             ui.runOnIdle { QuizRepository.setAiSingleQuestionAnalysisEnabled(context, true) }
 
             click("问 AI")
+            ask("取消这次请求")
+            click("取消")
+            assertNull(server.nextRequest(100))
+            assertEquals("ai-1", QuizRepository.currentPracticeQuestion()?.id)
+            click("问 AI")
             ask("从哪里开始？")
             assertNull(server.nextRequest(100))
-            click("发送问题 · 仅提示")
+            click("确定发送")
             ui.onNodeWithText("请先在「我的 → AI 设置」填写接口地址、模型和所需的 API Key。").assertExists()
             assertNull(server.nextRequest(100))
 
@@ -53,12 +58,12 @@ class PracticeAiScreenTest {
                 assertTrue(QuizRepository.setAiInterfaceConfig(context, "测试", server.baseUrl, "", "fake-local"))
                 shadowOf(manager).setDefaultNetworkActive(false)
             }
-            click("发送问题 · 仅提示")
+            click("确定发送")
             ui.onNodeWithText("当前离线，可继续答题。联网后再问 AI。").assertExists()
             assertNull(server.nextRequest(100))
 
             ui.runOnIdle { shadowOf(manager).setDefaultNetworkActive(true) }
-            click("发送问题 · 仅提示")
+            click("确定发送")
             val hint = requireNotNull(server.nextRequest()).payload
             assertEquals("single_question_hint", hint.getString("task"))
             assertFalse(hint.getJSONObject("question").has("answer"))
@@ -76,13 +81,15 @@ class PracticeAiScreenTest {
             click("问 AI")
             ask("为什么可以比较？")
             assertNull(server.nextRequest(100))
-            click("发送问题")
+            click("确定发送")
             val review = requireNotNull(server.nextRequest()).payload
             assertEquals("follow_up_single_question", review.getString("task"))
             assertFalse(review.has("initialAnalysis"))
             assertEquals(0, review.getJSONArray("conversation").length())
             assertEquals("本地解析样本。", review.getJSONObject("question").getString("analysis"))
             waitForText("相同单位可以直接比。")
+            assertEquals("ai-1", QuizRepository.currentPracticeQuestion()?.id)
+            assertEquals(0, QuizRepository.practiceIndex)
             assertEquals("本地解析样本。", QuizRepository.banks.last().questions.first().analysis)
             assertEquals(listOf("A"), QuizRepository.banks.last().questions.first().answer)
             assertNull(server.nextRequest(100))

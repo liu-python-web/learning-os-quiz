@@ -64,6 +64,7 @@ internal fun BankPracticeFilterDialog(
             (type == null || it.question.practiceTypeKey() == type)
     }
     var confirmReplacement by rememberSaveable(bank.id) { mutableStateOf(false) }
+    val hasOtherPractice = QuizRepository.practiceQuestions.isNotEmpty() && !QuizRepository.hasActivePracticeCheckpoint
 
     fun start() {
         if (matching.isEmpty()) return
@@ -71,7 +72,6 @@ internal fun BankPracticeFilterDialog(
             bank.name, "分类练习", chapter?.let(::chapterLabel), type?.let(::filterTypeLabel)
         )
             .joinToString(" · ")
-        if (QuizRepository.practiceQuestions.isNotEmpty()) QuizRepository.endPracticeSession()
         val started = QuizRepository.startPracticeSession(
             questionCount = matching.size,
             allowedTypes = matching.map { it.question.type }.toSet(),
@@ -93,15 +93,16 @@ internal fun BankPracticeFilterDialog(
         AlertDialog(
             onDismissRequest = { confirmReplacement = false },
             title = { Text("开始新的分类练习？") },
-            text = { Text("开始新练习会结束当前会话。已提交的作答会保存，未提交的作答会丢失。") },
+            text = { Text(if (hasOtherPractice) "开始新练习会结束当前会话，保留已提交的作答。"
+                else "同一题库已提交的作答会保存为学习记录，未提交的草稿将被替换。") },
             confirmButton = {
                 Button(enabled = matching.isNotEmpty(), onClick = ::start) { Text("确认开始新练习") }
             },
             dismissButton = {
                 TextButton(onClick = {
                     confirmReplacement = false
-                    onOpenPracticeSession()
-                }) { Text("继续当前练习") }
+                    if (hasOtherPractice) onOpenPracticeSession()
+                }) { Text(if (hasOtherPractice) "继续当前练习" else "取消") }
             }
         )
     } else {
@@ -124,7 +125,9 @@ internal fun BankPracticeFilterDialog(
             },
             confirmButton = {
                 Button(enabled = matching.isNotEmpty(), onClick = {
-                    if (QuizRepository.practiceQuestions.isNotEmpty()) confirmReplacement = true else start()
+                    if (QuizRepository.practiceResumeInfo(bank.id) != null || hasOtherPractice) {
+                        confirmReplacement = true
+                    } else start()
                 }) { Text("开始分类练习") }
             },
             dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
