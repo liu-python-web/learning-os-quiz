@@ -35,4 +35,17 @@ class KnowledgeNotebookTest {
         val rows = List(101) { "{}" }.joinToString(",")
         assertNotNull(KnowledgeFormat.preview("""{"schema":1,"points":[$rows]}""", emptyList()).error)
     }
+
+    @Test fun fencedAiPreviewDoesNotWriteUntilConfirmed() {
+        val notebook = KnowledgeNotebook(RuntimeEnvironment.getApplication())
+        val source = "```json\n" +
+            """{"schema":1,"points":[{"subject":"制图","chapter":"投影","title":"三视图","note":""}]}""" +
+            "\n```"
+        val preview = KnowledgeFormat.preview(source, notebook.read())
+        assertNull(preview.error)
+        assertTrue(notebook.read().isEmpty())
+        assertEquals(1, notebook.add(preview.additions))
+        assertEquals(0, notebook.add(preview.additions))
+        assertEquals("三视图", notebook.read().single().title)
+    }
 }
