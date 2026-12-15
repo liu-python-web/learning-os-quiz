@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -131,7 +133,7 @@ fun HomeScreen(
         }
         if (commonBanks.isNotEmpty()) {
             Text("常用题库", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 commonBanks.take(3).forEach { bank ->
                     HomeLink(bank.name, bank.groupName, Icons.Rounded.AutoStories) { onOpenBankDetail(bank.id) }
                 }
@@ -139,7 +141,7 @@ fun HomeScreen(
             }
             HorizontalDivider()
         }
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!activeExam || activePractice) HomeLink(if (activeExam) "继续模考" else "模拟考试", null, Icons.Rounded.Timer, onGoExam)
             if (dueCount == 0) HomeLink("错题本", null, Icons.Rounded.History, onOpenWrongBook)
             HomeLink("收藏夹", null, Icons.Rounded.Star, onOpenFavorites)
@@ -148,9 +150,12 @@ fun HomeScreen(
     }
 }
 
+internal val LearningBankOptionShape = RoundedCornerShape(16.dp)
+
 @Composable
 private fun HomePrimary(text: String, onClick: () -> Unit) {
     Button(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        shape = LearningBankOptionShape,
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) { Text(text) }
 }
 
@@ -163,6 +168,7 @@ private fun HomeLink(title: String, subtitle: String?, icon: ImageVector, onClic
         leadingContent = { Icon(icon, contentDescription = null) },
         trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
         colors = ListItemDefaults.colors(containerColor = wallpaperRowColor()),
-        modifier = Modifier.clickable(onClick = onClick).heightIn(min = 48.dp)
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clip(LearningBankOptionShape).clickable(onClick = onClick)
     )
 }

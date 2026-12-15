@@ -142,10 +142,10 @@ android {
 
 androidComponents {
     onVariants(selector().withFlavor("variant" to "native").withBuildType("debug")) { variant ->
-        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug.features.immersive")
+        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug.features.rounded")
         variant.outputs.forEach {
-            it.versionName.set("$nativeVersionName-immersive-notes-preview")
-            it.versionCode.set(13)
+            it.versionName.set("$nativeVersionName-rounded-options-preview")
+            it.versionCode.set(14)
         }
     }
 

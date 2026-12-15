@@ -1,5 +1,6 @@
 package com.yiqiu.shirohaquiz.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.yiqiu.shirohaquiz.state.DEFAULT_BANK_GROUP_NAME
@@ -165,8 +167,8 @@ fun BankListScreen(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onImport, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("导入题库") }
-                OutlinedButton(onClick = onOpenQuestionSearch, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Button(onClick = onImport, shape = LearningBankOptionShape, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("导入题库") }
+                OutlinedButton(onClick = onOpenQuestionSearch, shape = LearningBankOptionShape, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                     Text("搜索题目")
                 }
             }
@@ -183,9 +185,10 @@ fun BankListScreen(
             item(key = "group:$name") {
                 HorizontalDivider()
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).clickable {
+                    Row(Modifier.weight(1f).heightIn(min = 48.dp)
+                        .clip(LearningBankOptionShape).background(wallpaperRowColor()).clickable {
                         collapsedGroups = if (expanded) collapsedGroups + name else collapsedGroups - name
-                    }.heightIn(min = 48.dp).semantics { stateDescription = if (expanded) "已展开" else "已收起" },
+                    }.padding(horizontal = 8.dp).semantics { stateDescription = if (expanded) "已展开" else "已收起" },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight, contentDescription = null)
@@ -259,6 +262,7 @@ private fun BankRow(
             }
         },
         colors = ListItemDefaults.colors(containerColor = wallpaperRowColor()),
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clip(LearningBankOptionShape).clickable(onClick = onOpen)
     )
 }
