@@ -142,10 +142,10 @@ android {
 
 androidComponents {
     onVariants(selector().withFlavor("variant" to "native").withBuildType("debug")) { variant ->
-        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug")
+        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug.features")
         variant.outputs.forEach {
-            it.versionName.set("$nativeVersionName-practice-stability-debug")
-            it.versionCode.set(10)
+            it.versionName.set("$nativeVersionName-learning-tools-preview")
+            it.versionCode.set(11)
         }
     }
 

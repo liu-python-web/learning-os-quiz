@@ -13,7 +13,6 @@ import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.School
-import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -45,6 +44,8 @@ import com.yiqiu.shirohaquiz.ui.screens.DocumentRecognitionScreen
 import com.yiqiu.shirohaquiz.ui.screens.WebDavBackupScreen
 import com.yiqiu.shirohaquiz.ui.screens.ExamScreen
 import com.yiqiu.shirohaquiz.ui.screens.FavoriteScreen
+import com.yiqiu.shirohaquiz.ui.screens.StyledNavigationIcon
+import com.yiqiu.shirohaquiz.ui.screens.rememberNavigationIconStyle
 import com.yiqiu.shirohaquiz.ui.screens.HomeScreen
 import com.yiqiu.shirohaquiz.ui.screens.ImportScreen
 import com.yiqiu.shirohaquiz.ui.screens.ImportSourceDraft
@@ -124,6 +125,7 @@ internal fun ShirohaAppShell(
     sessionUi: PracticeSessionUi = remember { PracticeSessionUi() }
 ) {
     val context = LocalContext.current
+    val navIconStyle = rememberNavigationIconStyle()
     var currentTab by rememberSaveable { mutableStateOf(MainTab.Home) }
     var detailBankId by rememberSaveable { mutableStateOf<String?>(null) }
     var detailRecordId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -215,7 +217,7 @@ internal fun ShirohaAppShell(
                             NavigationBarItem(
                                 selected = currentTab == tab,
                                 onClick = { if (currentTab != tab) navigateRoot(tab) },
-                                icon = { Icon(requireNotNull(tab.icon), contentDescription = null) },
+                                icon = { StyledNavigationIcon(navIconStyle, tab.name, requireNotNull(tab.icon)) },
                                 label = { Text(tab.title) }
                             )
                         }

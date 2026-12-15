@@ -99,6 +99,12 @@ fun MeScreen(
 ) {
     val context = LocalContext.current
 
+    var knowledgeOpen by rememberSaveable { mutableStateOf(false) }
+    if (knowledgeOpen) {
+        KnowledgePointsScreen(onBack = { knowledgeOpen = false })
+        return
+    }
+
     Column(
         modifier = Modifier
             .verticalScroll(rememberScrollState())
@@ -153,6 +159,13 @@ fun MeScreen(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(12.dp))
+            FeaturePlanStrip(
+                icon = Icons.Rounded.AutoStories,
+                title = "知识点",
+                desc = "按学科与章节记录，或预览和导入 AI 建议。",
+                onClick = { knowledgeOpen = true }
+            )
+            Spacer(Modifier.height(10.dp))
             FeaturePlanStrip(
                 icon = Icons.Rounded.DarkMode,
                 title = "外观偏好",
@@ -594,6 +607,8 @@ fun AppearancePreferenceScreen(
                 allLabel = ThemeAccent.BRAND.label,
                 showAll = false
             )
+            Spacer(Modifier.height(12.dp))
+            AppearanceExtraSettings()
             Spacer(Modifier.height(12.dp))
             PreferenceSwitchRow(
                 title = "手机批注入口",

@@ -101,6 +101,7 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("学习", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+        HomeWallpaperBanner()
         if (BuildConfig.LATEX_COMPARISON_ENABLED) LatexComparisonCard(onGoPractice)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (activePractice) {
