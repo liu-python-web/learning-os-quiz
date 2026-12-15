@@ -234,7 +234,13 @@ internal fun ShirohaAppShell(
                             MainTab.Home -> HomeScreen(
                                 onGoImport = { openOrReturnTo(MainTab.Import) },
                                 onGoPractice = { openOrReturnTo(MainTab.Practice) },
-                                onStartBank = ::startBank,
+                                onStartBank = { bankId ->
+                                    if (QuizRepository.practiceResumeInfo(bankId) != null) {
+                                        navigateTo(MainTab.BankDetail, bankId = bankId)
+                                    } else {
+                                        startBank(bankId, startFresh = true)
+                                    }
+                                },
                                 onGoExam = { navigateTo(MainTab.Exam) },
                                 onOpenBankList = { navigateTo(MainTab.BankList) },
                                 onOpenBankDetail = { bankId ->
