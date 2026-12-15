@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -988,9 +989,24 @@ internal fun PracticeScreen(
         LaunchedEffect(showInkOnDevice, questionInk) {
             if (!showInkOnDevice) questionInk.changeEnabled(false)
         }
-        val questionCardModifier = if (QuizRepository.swipeNavigationEnabled && !questionInk.enabled &&
-            !singleQuestionAiSession.followUpExpanded
-        ) {
+        if (singleQuestionAiSession.followUpExpanded) {
+            SingleQuestionAiFollowUpPage(
+                session = singleQuestionAiSession,
+                hintOnly = hintOnly,
+                hasImages = question.images.isNotEmpty(),
+                onTextChange = { value ->
+                    updateSingleQuestionAiSession { it.copy(followUpText = value.take(800), error = null) }
+                },
+                onSend = sendSingleQuestionAiFollowUp,
+                onCancel = {
+                    updateSingleQuestionAiSession {
+                        it.copy(followUpExpanded = false, followUpText = "", error = null)
+                    }
+                }
+            )
+            return
+        }
+        val questionCardModifier = if (QuizRepository.swipeNavigationEnabled && !questionInk.enabled) {
             Modifier.questionSwipeNavigation(
                 onSwipeLeft = {
                     when {
@@ -1385,19 +1401,10 @@ internal fun PracticeScreen(
                         }
                     },
                     onToggleFollowUp = {
-                        updateSingleQuestionAiSession { state ->
-                            state.copy(
-                                followUpExpanded = !state.followUpExpanded,
-                                followUpText = if (state.followUpExpanded) "" else state.followUpText,
-                                error = null,
-                                saveNotice = null
-                            )
+                        updateSingleQuestionAiSession {
+                            it.copy(followUpExpanded = true, followUpText = "", error = null, saveNotice = null)
                         }
                     },
-                    onFollowUpTextChange = { value ->
-                        updateSingleQuestionAiSession { state -> state.copy(followUpText = value.take(800), error = null) }
-                    },
-                    onSendFollowUp = sendSingleQuestionAiFollowUp,
                     onSave = {
                         val aiAnalysis = singleQuestionAiSession.analysis
                         val requiresConfirmation = question.analysis.isNotBlank() ||
@@ -3410,8 +3417,6 @@ private fun SingleQuestionAiAnalysisPanel(
     currentBankAnalysis: String,
     onAnalyze: () -> Unit,
     onToggleFollowUp: () -> Unit,
-    onFollowUpTextChange: (String) -> Unit,
-    onSendFollowUp: () -> Unit,
     onSave: () -> Unit
 ) {
     val analysis = session.analysis
@@ -3423,13 +3428,8 @@ private fun SingleQuestionAiAnalysisPanel(
         ?: false
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        val disclosure = if (hintOnly) {
-            "发送时会把本题题干、选项和当前提问对话发给你配置的 AI 服务。答题阶段只请求提示。"
-        } else {
-            "AI 请求会把本题题干、选项、作答、参考答案、解析及相关对话发给你配置的服务。"
-        }
         if (!hintOnly) {
-            Text(disclosure, style = MaterialTheme.typography.bodySmall)
+            Text(singleQuestionAiDisclosure(hintOnly = false), style = MaterialTheme.typography.bodySmall)
             if (hasImages) Text("本题含图。AI 只收到文字，可能无法判断依赖图像的问题。", style = MaterialTheme.typography.bodySmall)
         }
         if (hintOnly) {
@@ -3480,7 +3480,7 @@ private fun SingleQuestionAiAnalysisPanel(
             SingleQuestionAiLoadingAction.FOLLOW_UP -> NoticeCard("AI 正在结合原题和对话继续回答，请稍候。", warning = false)
             null -> Unit
         }
-        session.error?.takeIf { it.isNotBlank() && !session.followUpExpanded }?.let { message ->
+        session.error?.takeIf { it.isNotBlank() }?.let { message ->
             NoticeCard(message, warning = true)
         }
         session.saveNotice?.takeIf { it.isNotBlank() }?.let { message ->
@@ -3492,40 +3492,70 @@ private fun SingleQuestionAiAnalysisPanel(
         if (session.messages.isNotEmpty()) {
             SingleQuestionAiConversationCard(session.messages)
         }
-        if (session.followUpExpanded) {
-            // A modal keeps the practice footer out of the tap and IME paths.
-            AlertDialog(
-                onDismissRequest = { if (!isLoading) onToggleFollowUp() },
-                title = { Text("问 AI") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(disclosure, style = MaterialTheme.typography.bodySmall)
-                        if (hasImages) Text("本题含图。AI 只收到文字。", style = MaterialTheme.typography.bodySmall)
-                        OutlinedTextField(
-                            value = session.followUpText,
-                            onValueChange = onFollowUpTextChange,
-                            label = { Text("你的问题") },
-                            placeholder = { Text(if (hintOnly) "例如：我可以先检查哪个条件？" else "例如：这一步为什么成立？") },
-                            modifier = Modifier.fillMaxWidth(),
-                            minLines = 2,
-                            maxLines = 5,
-                            enabled = !isLoading,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default)
-                        )
-                        session.error?.takeIf { it.isNotBlank() }?.let {
-                            Text(it, color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = onSendFollowUp, enabled = session.followUpText.isNotBlank() && !isLoading) {
-                        Text(if (isLoading) "发送中…" else "确定发送")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = onToggleFollowUp, enabled = !isLoading) { Text("取消") }
-                }
+    }
+}
+
+private fun singleQuestionAiDisclosure(hintOnly: Boolean): String = if (hintOnly) {
+    "发送时会把本题题干、选项和当前提问对话发给你配置的 AI 服务。答题阶段只请求提示。"
+} else {
+    "AI 请求会把本题题干、选项、作答、参考答案、解析及相关对话发给你配置的服务。"
+}
+
+@Composable
+private fun SingleQuestionAiFollowUpPage(
+    session: SingleQuestionAiSessionState,
+    hintOnly: Boolean,
+    hasImages: Boolean,
+    onTextChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val isSending = session.loadingAction != null
+    // Replace the exercise content in the same window. The swipe handler, question
+    // footer, and answer buttons are absent from this page while composing or sending.
+    BackHandler { if (!isSending) onCancel() }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        StudySessionHeader(
+            title = "问 AI",
+            detail = if (hintOnly) "答题提示" else "追问题目解析",
+            onBack = if (isSending) null else onCancel
+        )
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(singleQuestionAiDisclosure(hintOnly), style = MaterialTheme.typography.bodySmall)
+            if (hasImages) Text("本题含图。AI 只收到文字。", style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(
+                value = session.followUpText,
+                onValueChange = onTextChange,
+                label = { Text("你的问题") },
+                placeholder = { Text(if (hintOnly) "例如：我可以先检查哪个条件？" else "例如：这一步为什么成立？") },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 3,
+                maxLines = 8,
+                enabled = !isSending,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default)
             )
+            if (isSending) {
+                NoticeCard("AI 正在结合原题和对话继续回答，请稍候。", warning = false)
+            }
+            session.error?.takeIf { it.isNotBlank() }?.let {
+                NoticeCard(it, warning = true)
+            }
+        }
+        StudySessionFooter {
+            TextButton(
+                onClick = onCancel,
+                enabled = !isSending,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text("取消") }
+            Button(
+                onClick = onSend,
+                enabled = session.followUpText.isNotBlank() && !isSending,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+            ) { Text(if (isSending) "发送中…" else "确定发送") }
         }
     }
 }
