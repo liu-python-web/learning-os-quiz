@@ -3345,12 +3345,7 @@ private fun MissingAnswerAiReferenceCard(state: MissingAnswerAiReferenceState) {
         MissingAnswerAiReferenceStatus.ERROR -> "AI 临时参考不可用"
     }
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clearAndSetSemantics {
-                contentDescription = listOf(title, state.displayAnswer, state.message).filter { it.isNotBlank() }.joinToString("。")
-                liveRegion = LiveRegionMode.Polite
-            },
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = if (isWarning) ShirohaColors.StateDangerSoft.copy(alpha = 0.45f) else ShirohaColors.BrandPrimarySoft.copy(alpha = 0.5f),
         border = BorderStroke(
@@ -3371,14 +3366,17 @@ private fun MissingAnswerAiReferenceCard(state: MissingAnswerAiReferenceState) {
                 )
                 Text(
                     text = title,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
             state.displayAnswer.takeIf { it.isNotBlank() }?.let { answer ->
-                MathText(
-                    text = "参考：$answer",
+                SelectableAiResponse(
+                    source = answer,
+                    display = "参考：$answer",
+                    copyLabel = "复制 AI 参考答案",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -3659,12 +3657,22 @@ private fun SingleQuestionAiConversationCard(messages: List<SingleQuestionAiChat
                         shape = RoundedCornerShape(14.dp),
                         color = if (message.isUser) ShirohaColors.BrandPrimarySoft else ShirohaColors.CardWhite78
                     ) {
-                        MathText(
-                            text = formatAnalysisForDisplay(message.content),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        val display = formatAnalysisForDisplay(message.content)
+                        val style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp)
+                        val color = MaterialTheme.colorScheme.onSurface
+                        val padding = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        if (message.isUser) {
+                            MathText(display, modifier = padding, style = style, color = color)
+                        } else {
+                            SelectableAiResponse(
+                                source = message.content,
+                                display = display,
+                                copyLabel = "复制 AI 回复",
+                                style = style,
+                                color = color,
+                                modifier = padding
+                            )
+                        }
                     }
                 }
             }
@@ -3697,11 +3705,15 @@ private fun SingleQuestionAiResultCard(result: AiSingleQuestionAnalysis) {
                 )
                 StatusChip(text = aiConfidenceLabel(result.confidence))
             }
-            Text(
-                text = "参考答案：${result.suggestedAnswer}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            if (result.suggestedAnswer.isNotBlank()) {
+                SelectableAiResponse(
+                    source = result.suggestedAnswer,
+                    display = "参考答案：${result.suggestedAnswer}",
+                    copyLabel = "复制 AI 参考答案",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
             result.matchesLocalAnswer?.let { matched ->
                 Text(
                     text = if (matched) "与题库答案：一致" else "与题库答案：可能不一致，建议人工确认",
@@ -3717,8 +3729,10 @@ private fun SingleQuestionAiResultCard(result: AiSingleQuestionAnalysis) {
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            MathText(
-                text = formatAnalysisForDisplay(result.analysis),
+            SelectableAiResponse(
+                source = result.analysis,
+                display = formatAnalysisForDisplay(result.analysis),
+                copyLabel = "复制 AI 解析",
                 style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -1,5 +1,6 @@
 package com.yiqiu.shirohaquiz.ui.screens
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.net.ConnectivityManager
 import androidx.compose.ui.semantics.SemanticsActions
@@ -33,9 +34,12 @@ class PracticeAiScreenTest {
         ).result
         ReviewedImport("AI 测试样例", "", null, preview).confirm(context)
         assertTrue(QuizRepository.startPracticeSession(2, emptySet(), randomize = false))
+        val markdownSource = "计算出 \\(x=\\frac{1}{2}\\)。\n\n再核对单位。"
         LocalAiServer(requestLimit = 2, reply = { index ->
             if (index == 0) """{"reply":"先核对单位。"}"""
-            else """{"reply":"相同单位可以直接比。","revisedAnalysis":"这里是未保存的草稿。"}"""
+            else org.json.JSONObject()
+                .put("reply", "相同单位可以直接比。")
+                .put("revisedAnalysis", markdownSource).toString()
         }).use { server ->
             ui.setContent { PracticeScreen() }
             ui.onNodeWithText("问 AI").assertDoesNotExist()
@@ -89,6 +93,21 @@ class PracticeAiScreenTest {
             assertEquals(0, review.getJSONArray("conversation").length())
             assertEquals("本地解析样本。", review.getJSONObject("question").getString("analysis"))
             waitForText("相同单位可以直接比。")
+            click("复制 AI 回复")
+            ui.runOnIdle {
+                val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+                assertEquals("相同单位可以直接比。", clip?.getItemAt(0)?.text?.toString())
+                assertTrue(clip?.description?.hasMimeType("text/plain") == true)
+            }
+            click("选取原文")
+            ui.onNodeWithText(markdownSource).assertExists()
+            click("复制 AI 解析")
+            ui.runOnIdle {
+                val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+                assertEquals(markdownSource, clip?.getItemAt(0)?.text?.toString())
+                assertTrue(clip?.description?.hasMimeType("text/plain") == true)
+            }
+            click("返回公式预览")
             assertEquals("ai-1", QuizRepository.currentPracticeQuestion()?.id)
             assertEquals(0, QuizRepository.practiceIndex)
             assertEquals("本地解析样本。", QuizRepository.banks.last().questions.first().analysis)

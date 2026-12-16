@@ -85,7 +85,8 @@ internal fun PracticeNotesOverlay(bank: QuizBank?, question: Question, onClose: 
             Column(Modifier.widthIn(max = 760.dp).fillMaxSize().then(rootEntryMotion("practiceNotes", true))) {
                 if (!linkable) Text("未能唯一确定原题，仍可保存独立笔记。",
                     modifier = Modifier.padding(horizontal = FlowTokens.Inset, vertical = FlowTokens.Guide))
-                KnowledgePanel(onClose = onClose, bank = bank.takeIf { linkable }, question = question.takeIf { linkable })
+                KnowledgePanel(onClose = onClose, bank = bank.takeIf { linkable },
+                    question = question.takeIf { linkable }, questionOnly = true)
             }
         }
     }

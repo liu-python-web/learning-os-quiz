@@ -2,7 +2,7 @@ name: Flow Knowledge Android acceptance
 
 on:
   push:
-    branches: ['codex/learning-os-quiz-v2.1-knowledge']
+    branches: ['codex/learning-os-quiz-v2.1.1-quick-notes']
     paths:
       - 'apps/android/**'
       - '.github/workflows/knowledge-emulator.yml'
@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      FLOW_BASELINE: 64aeb7ceb6aaace486c18c4d63aae0e3d16bfd2d
+      FLOW_BASELINE: 78a18d5866dd41aab85ec8b7fd21ddec1c4bc56f
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,13 +50,13 @@ jobs:
           printf '%s\n' "$FLOW_BASELINE" > knowledge-evidence/baseline.sha
 
       # A historical artifact can expire. This must never be mistaken for a successful upgrade.
-      - name: Retrieve actual V2.0 distribution if still retained
+      - name: Retrieve actual V2.1 distribution if still retained
         id: archived
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 49728230854
+          run-id: 49756214530
           name: learning-os-quiz-native-debug
           path: ${{ runner.temp }}/distributed-flow
 
@@ -73,7 +73,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           baseline="$RUNNER_TEMP/flow-baseline/apps/android/app/build/outputs/apk/native/debug/app-native-debug.apk"
           candidate="apps/android/app/build/outputs/apk/native/debug/app-native-debug.apk"
-          archived="$RUNNER_TEMP/distributed-flow/Learning-OS-Quiz-Flow-Edition-V2.0.apk"
+          archived="$RUNNER_TEMP/distributed-flow/Learning-OS-Quiz-Flow-Edition-V2.1-Knowledge.apk"
           check_apk() {
             local name="$1" apk="$2"
             apksigner verify --verbose --print-certs "$apk" > "knowledge-evidence/$name-cert.txt"
@@ -83,8 +83,8 @@ jobs:
           }
           check_apk rebuilt "$baseline"
           check_apk candidate "$candidate"
-          grep -F "versionCode='16'" knowledge-evidence/rebuilt-package.txt
-          grep -F "versionCode='17'" knowledge-evidence/candidate-package.txt
+          grep -F "versionCode='17'" knowledge-evidence/rebuilt-package.txt
+          grep -F "versionCode='18'" knowledge-evidence/candidate-package.txt
           diff <(grep 'certificate SHA-256' knowledge-evidence/rebuilt-cert.txt) <(grep 'certificate SHA-256' knowledge-evidence/candidate-cert.txt)
           boot() {
             local name="$1" port="$2"
@@ -112,7 +112,7 @@ jobs:
           python3 apps/android/scripts/knowledge-emulator.py --case migration --baseline "$baseline" --candidate "$candidate" --out knowledge-evidence/migration || failed=1
           finish_avd
           if [[ -s "$archived" ]]; then
-            echo "aa3726bbfc4e3cca0ea3e7df7d7767f35801af69e117d686a568202713cb19c9  $archived" | sha256sum --check
+            echo "3ebd7baf5a947d2e65cdb442f869e05400789f60d45a583e46a620a34035ff79  $archived" | sha256sum --check
             check_apk distributed "$archived"
             boot knowledge-signer 5562
             python3 apps/android/scripts/knowledge-emulator.py --case distributed --baseline "$archived" --candidate "$candidate" --out knowledge-evidence/distributed || failed=1

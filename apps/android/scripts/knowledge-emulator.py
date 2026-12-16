@@ -1,5 +1,5 @@
 """Real OS upgrade + ACTION_SEND + Compose UI smoke, only on CI-created API 34 AVDs.
-The reference V2.0 download and a same-key V2.0 rebuild are distinct experiments.
+The reference V2.1 download and a same-key V2.1 rebuild are distinct experiments.
 No phone support, no pm clear, uninstall or private learning data.
 """
 
@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 
 PKG = "com.learningos.quiz.debug.features.motion"
 MAIN = f"{PKG}/com.yiqiu.shirohaquiz.DefaultLauncher"
-LEGACY = "FlowLegacy16"
+LEGACY = "FlowLegacy17"
 TITLE = "FlowCheck21"
 PAYLOAD = r"""# FlowCheck21
 
@@ -144,17 +144,31 @@ def installed_version():
     return int(re.search(r"\bversionCode=(\d+)", shell("dumpsys", "package", PKG)).group(1))
 
 
-def seed():
-    # Only just-installed debug V2.0 on an empty API 34 AVD. Never open or overwrite a real notebook.
-    name = "shared_prefs/learning_os_knowledge_v1.xml"
+def write_fixture(name, values):
     payload = ET.Element("map")
-    entry = ET.SubElement(payload, "string", name="points")
-    entry.text = json.dumps({"schema": 1, "points": [
-        {"subject": "Math", "chapter": "Limits", "title": LEGACY, "note": "Synthetic migration example"}
-    ]})
+    for key, value in values.items():
+        ET.SubElement(payload, "string", name=key).text = value
     cmd = shlex.join(["run-as", PKG, "sh", "-c",
                       f"mkdir -p shared_prefs && test ! -e {name} && cat > {name}"])
     adb("shell", "-T", cmd, stdin=ET.tostring(payload, encoding="utf-8", xml_declaration=True))
+
+
+def seed():
+    # Only just-installed debug V2.1 on an empty API 34 AVD. Never read or edit a real device.
+    write_fixture("shared_prefs/learning_os_knowledge_v1.xml", {"points": json.dumps({"schema": 1, "points": [
+        {"subject": "Math", "chapter": "Limits", "title": LEGACY, "note": "Synthetic migration example",
+         "source": {"bankId": "test-flow", "questionId": "flow-q1", "bankName": "FlowUIBank",
+                    "group": "", "number": "1", "stemPreview": "Flow UI practice fixture"}}
+    ]})})
+    write_fixture("shared_prefs/shiroha_quiz_native.xml", {
+        "active_bank_id": "test-flow",
+        "banks": json.dumps([{"id": "test-flow", "name": "FlowUIBank", "groupName": "",
+                              "questions": [{"id": "flow-q1", "number": "1", "type": "single",
+                                             "question": "Flow UI practice fixture", "category": "Limits",
+                                             "subject": "Math", "options": [{"key": "A", "text": "Alpha"},
+                                                                                 {"key": "B", "text": "Beta"}],
+                                             "answer": ["A"], "analysis": "A synthetic answer."}]}])
+    })
 
 
 def open_notes():
@@ -170,25 +184,25 @@ def migrate():
     screenshot("01-old-fixture")
     shell("am", "force-stop", PKG)
     upgrade = install(args.candidate, True)
-    if "Success" not in upgrade or installed_version() != 17:
+    if "Success" not in upgrade or installed_version() != 18:
         raise RuntimeError(upgrade)
     launch()
     open_notes()
     locate(LEGACY, 3)
     screenshot("02-migrated-note")
-    return "Rebuilt V2.0 → V2.1 same temporary signer; V1 fixture visible after install -r."
+    return "Rebuilt V2.1 → V2.1.1 same temporary signer; V1 fixture visible after install -r."
 
 
 def distributed():
     launch()
     screenshot("01-original")
     upgrade = install(args.candidate, True)
-    if "INSTALL_FAILED_UPDATE_INCOMPATIBLE" not in upgrade or installed_version() != 16:
+    if "INSTALL_FAILED_UPDATE_INCOMPATIBLE" not in upgrade or installed_version() != 17:
         raise RuntimeError(f"Unexpected upgrade result: {upgrade}")
     launch()
     locate("我的")
     screenshot("02-old-still-runs")
-    return "Confirmed BLOCKED: original V2.0 APK → simulator candidate, different cert; code 16 still runs."
+    return "Confirmed BLOCKED: original V2.1 APK → simulator candidate, different cert; code 17 still runs."
 
 
 def verify_saved_notes():
@@ -323,6 +337,43 @@ def removed():
     return f"No removed labels found in {count} sampled UI trees, not a complete accessibility audit."
 
 
+def compact_practice_notes():
+    launch()
+    tap("题库")
+    tap("FlowUIBank", 2)
+    tap("新开练习", 2)
+    tap("已记录知识点", 3)
+    items = tree()
+    for absent in ("关联已有笔记", "只看收藏", "搜索标题", "笔记备份与恢复", "导入 AI 笔记", TITLE):
+        if matches(items, absent):
+            raise RuntimeError(f"Unrelated knowledge tool or note shown in practice: {absent}")
+    locate(LEGACY)
+    screenshot("19-compact-practice-notes")
+    buttons = matches(items, "查看笔记")
+    if buttons:
+        hit(buttons[0])
+    else:
+        tap(LEGACY)
+    tap("编辑")
+    nodes = tree()
+    for absent in ("标题（留空自动提取）", "来源（选填）", "标签（逗号分隔）"):
+        if matches(nodes, absent):
+            raise RuntimeError(f"Optional metadata was initially expanded: {absent}")
+    locate("我的理解")
+    locate("更多信息", 2)
+    screenshot("20-compact-note-editor")
+    tap("取消")
+    tap("返回")
+    tap("添加知识点")
+    locate("我的理解")
+    locate("更多信息", 2)
+    screenshot("21-compact-add-note")
+    tap("取消")
+    tap("关闭")
+    locate("Flow UI practice fixture", 2)
+    return "Existing note is editable, new editor opens with collapsed metadata, and closing notes restores the same question."
+
+
 def run(case):
     try:
         results[case.__name__] = {"passed": True, "detail": case()}
@@ -352,17 +403,17 @@ if __name__ == "__main__":
             or shell("pm", "path", PKG, check=False).startswith("package:")):
         raise RuntimeError("Requires a clean, isolated API 34 emulator")
     w, h = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
-    if "Success" not in install(args.baseline) or installed_version() != 16:
-        raise RuntimeError("Could not install V2.0 fixture")
+    if "Success" not in install(args.baseline) or installed_version() != 17:
+        raise RuntimeError("Could not install V2.1 fixture")
     results = {}
     if args.case == "distributed":
         run(distributed)
     else:
         run(migrate)
-        if installed_version() == 16:
-            install(args.candidate, True)  # Preserve state, collect independent evidence even if pre-check failed.
         if installed_version() == 17:
-            for case in (send_note, verify_saved_notes, appearance, removed, clipboard):
+            install(args.candidate, True)  # Preserve state, collect independent evidence even if pre-check failed.
+        if installed_version() == 18:
+            for case in (send_note, verify_saved_notes, appearance, removed, clipboard, compact_practice_notes):
                 run(case)
     (out / "crash.txt").write_text(adb("logcat", "-b", "crash", "-d", "-t", "120", check=False))
     if any(not v["passed"] for v in results.values()):

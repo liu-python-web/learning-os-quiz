@@ -144,8 +144,8 @@ androidComponents {
     onVariants(selector().withFlavor("variant" to "native").withBuildType("debug")) { variant ->
         variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug.features.motion")
         variant.outputs.forEach {
-            it.versionName.set("2.1-flow-knowledge")
-            it.versionCode.set(17)
+            it.versionName.set("2.1.1-flow-knowledge")
+            it.versionCode.set(18)
         }
     }
 

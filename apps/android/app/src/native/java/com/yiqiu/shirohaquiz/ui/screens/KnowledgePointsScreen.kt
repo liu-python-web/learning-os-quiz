@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
-private enum class NotePage { LIST, DETAIL, EDIT, LINK, SUGGESTIONS, ARCHIVE }
+private enum class NotePage { LIST, DETAIL, EDIT, SUGGESTIONS, ARCHIVE }
 
 @Composable
 internal fun KnowledgePointsScreen(onBack: () -> Unit) = KnowledgePanel(onClose = onBack)
@@ -40,7 +40,7 @@ internal fun KnowledgePointsScreen(onBack: () -> Unit) = KnowledgePanel(onClose 
 @Composable
 internal fun KnowledgePanel(
     onClose: () -> Unit, bank: QuizBank? = null, question: Question? = null,
-    sharedText: String? = null, startEditor: Boolean = false
+    sharedText: String? = null, startEditor: Boolean = false, questionOnly: Boolean = question != null
 ) {
     val context = LocalContext.current
     val store = remember(context) { KnowledgeNotebook(context) }
@@ -99,7 +99,7 @@ internal fun KnowledgePanel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: KnowledgeDuplicate) {
-                message = "已有相同笔记，未重复保存。可返回后选择关联已有笔记。"
+                message = "已有相同笔记，未重复保存。"
             } catch (_: KnowledgeConflict) {
                 message = "笔记刚刚发生变化，未覆盖。请返回列表重新打开。"
             } catch (_: Exception) {
@@ -117,7 +117,7 @@ internal fun KnowledgePanel(
             if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 4.dp))
             if (page == NotePage.EDIT) {
-                NoteEditor(record, bank, question, sharedText.orEmpty(), ai, ready, ::back) { updated ->
+                NoteEditor(record, bank, question, sharedText.orEmpty(), ai, ready, ::back, questionOnly = questionOnly) { updated ->
                     write({ store.save(record, updated) }) {
                         if (direct) onClose() else list("已保存知识点")
                     }
@@ -127,14 +127,13 @@ internal fun KnowledgePanel(
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = ::back, enabled = !pending) {
-                    Text(if (page != NotePage.LIST) "返回" else if (current == null) "返回我的" else "关闭")
+                    Text(if (page != NotePage.LIST) "返回" else if (questionOnly) "关闭" else "返回我的")
                 }
                 Text(when (page) {
-                    NotePage.LINK -> "关联已有笔记"
                     NotePage.SUGGESTIONS -> "AI 建议导入"
                     NotePage.ARCHIVE -> "笔记备份"
                     NotePage.DETAIL -> if (record?.isAi == true) "AI 对话笔记" else "知识点详情"
-                    else -> if (current == null) "知识点" else "本题知识点"
+                    else -> if (questionOnly) "本题知识点" else "知识点"
                 }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 if (record != null && page == NotePage.DETAIL) {
                     TextButton(onClick = { confirming = false; page = NotePage.EDIT; message = "" }, enabled = ready) {
@@ -144,62 +143,57 @@ internal fun KnowledgePanel(
             }
 
             when (page) {
-                NotePage.LIST, NotePage.LINK -> {
-                    val linking = page == NotePage.LINK
-                    val visible = remember(points, term, current, favorites, linking, banks) {
+                NotePage.LIST -> {
+                    val visible = remember(points, term, current, favorites, questionOnly, banks) {
                         points.orEmpty().filter { point ->
-                            val linked = current == null || point.linkedTo(current.bankId, current.questionId)
-                            linked != linking && (!favorites || point.favorite) &&
+                            if (questionOnly) current != null && point.linkedTo(current.bankId, current.questionId)
+                            else (!favorites || point.favorite) &&
                                 (point.matches(term) || banks.any { it.id == point.bankId && it.name.contains(term.trim(), true) })
                         }
                     }
                     key(page) {
                         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = FlowTokens.Guide),
                             verticalArrangement = Arrangement.spacedBy(FlowTokens.Guide)) {
-                            if (!linking) {
-                                item {
+                            item {
+                                if (questionOnly) {
+                                    Button(onClick = { ai = false; page = NotePage.EDIT; message = "" },
+                                        enabled = ready, modifier = Modifier.fillMaxWidth()) {
+                                        Text("添加知识点")
+                                    }
+                                } else {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(onClick = { ai = true; page = NotePage.EDIT; message = "" },
-                                            enabled = ready, modifier = Modifier.weight(1f)) {
-                                            Text(if (current == null) "导入 AI 笔记" else "粘贴 AI 解答")
-                                        }
+                                            enabled = ready, modifier = Modifier.weight(1f)) { Text("导入 AI 笔记") }
                                         OutlinedButton(onClick = { ai = false; page = NotePage.EDIT; message = "" },
-                                            enabled = ready, modifier = Modifier.weight(1f)) {
-                                            Text(if (current == null) "手动新增" else "添加知识点")
+                                            enabled = ready, modifier = Modifier.weight(1f)) { Text("手动新增") }
+                                    }
+                                }
+                            }
+                            if (!questionOnly) {
+                                item {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedTextField(term, { term = it.take(160) }, singleLine = true,
+                                            label = { Text("搜索标题、正文或标签") }, modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(FlowTokens.NestedControl))
+                                        TextButton(onClick = { favorites = !favorites }) {
+                                            Text(if (favorites) "看全部" else "只看收藏")
                                         }
                                     }
-                                    if (current != null) {
-                                        TextButton(enabled = ready && current.bankId.isNotBlank() &&
-                                            current.questionId.isNotBlank(), onClick = {
-                                            term = ""; favorites = false; page = NotePage.LINK; message = ""
-                                        }) { Text("关联已有笔记") }
-                                    }
                                 }
-                            }
-                            item {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(term, { term = it.take(160) }, singleLine = true,
-                                        label = { Text("搜索标题、正文或标签") }, modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(FlowTokens.NestedControl))
-                                    TextButton(onClick = { favorites = !favorites }) {
-                                        Text(if (favorites) "看全部" else "只看收藏")
+                                item {
+                                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                        TextButton(onClick = { page = NotePage.SUGGESTIONS; message = "" },
+                                            enabled = ready) { Text("AI 建议导入") }
+                                        TextButton(onClick = { page = NotePage.ARCHIVE; message = "" },
+                                            enabled = ready) { Text("笔记备份与恢复") }
                                     }
-                                }
-                            }
-                            if (current == null && !linking) item {
-                                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                    TextButton(onClick = { page = NotePage.SUGGESTIONS; message = "" },
-                                        enabled = ready) { Text("AI 建议导入") }
-                                    TextButton(onClick = { page = NotePage.ARCHIVE; message = "" },
-                                        enabled = ready) { Text("笔记备份与恢复") }
                                 }
                             }
                             if (points == null) item { Text("暂未载入笔记") }
                             else if (visible.isEmpty()) item {
                                 Text(when {
                                     favorites || term.isNotBlank() -> "没有匹配的笔记。"
-                                    linking -> "没有可关联的其他笔记。"
-                                    current != null -> "本题还没有笔记。试着写下判断的关键。"
+                                    questionOnly -> "本题还没有笔记。"
                                     else -> "保存一段 AI 解答，或在做题时记下自己的理解。"
                                 }, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -210,22 +204,18 @@ internal fun KnowledgePanel(
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                                     Column(Modifier.fillMaxWidth().padding(FlowTokens.Entry),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text((if (p.favorite) "★ " else "") + p.title,
+                                        Text((if (p.favorite && !questionOnly) "★ " else "") + p.title,
                                             style = MaterialTheme.typography.titleMedium, maxLines = 2,
                                             overflow = TextOverflow.Ellipsis)
-                                        Text(listOfNotNull(if (p.isAi) "AI" else null, bankName ?: p.subject, p.chapter)
+                                        if (!questionOnly) Text(listOfNotNull(if (p.isAi) "AI" else null, bankName ?: p.subject, p.chapter)
                                             .joinToString(" · "), style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         if (p.note.isNotBlank()) Text(p.note.take(160),
                                             style = MaterialTheme.typography.bodyMedium, maxLines = 2,
                                             overflow = TextOverflow.Ellipsis)
                                         TextButton(onClick = {
-                                            if (linking && current != null) {
-                                                write({ store.save(p, p.withLinks(p.sources + current)) }) { list("已关联本题") }
-                                            } else {
-                                                selected = p; page = NotePage.DETAIL; message = ""
-                                            }
-                                        }, enabled = ready) { Text(if (linking) "关联本题" else "查看笔记") }
+                                            selected = p; page = NotePage.DETAIL; message = ""
+                                        }, enabled = ready) { Text("查看笔记") }
                                     }
                                 }
                             }
@@ -233,7 +223,8 @@ internal fun KnowledgePanel(
                     }
                 }
                 NotePage.DETAIL -> if (record != null) {
-                    NoteDetails(record, banks, current, ready, confirming,
+                    if (questionOnly) CompactNoteDetails(record)
+                    else NoteDetails(record, banks, ready, confirming,
                         onFavorite = {
                             write({ store.save(record, record.copy(favorite = !record.favorite)) }) { selected = it }
                         },
@@ -241,8 +232,7 @@ internal fun KnowledgePanel(
                             write({ store.save(record, record.withLinks(record.sources.filterNot {
                                 it.identity == source.identity
                             })) }) { next ->
-                                if (current?.identity == source.identity) list("已解除关联，笔记仍保留")
-                                else { selected = next; message = "已解除关联，笔记仍保留" }
+                                selected = next; message = "已解除关联，笔记仍保留"
                             }
                         },
                         onConfirm = { confirming = it },
@@ -261,9 +251,20 @@ internal fun KnowledgePanel(
     }
 }
 
+/** Read the current question's note without management or export controls. */
+@Composable
+private fun CompactNoteDetails(point: KnowledgePoint) {
+    val body = remember(point.title, point.note) { KnowledgeFormat.readingBody(point.title, point.note) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text(point.title, style = MaterialTheme.typography.headlineSmall) }
+        if (body.isNotBlank()) noteMarkdown(body)
+    }
+}
+
 @Composable
 private fun NoteDetails(
-    point: KnowledgePoint, banks: List<QuizBank>, current: PracticeSource?, ready: Boolean,
+    point: KnowledgePoint, banks: List<QuizBank>, ready: Boolean,
     confirming: Boolean, onFavorite: () -> Unit, onUnlink: (PracticeSource) -> Unit,
     onConfirm: (Boolean) -> Unit, onDelete: () -> Unit, onMessage: (String) -> Unit
 ) {
@@ -309,7 +310,7 @@ private fun NoteDetails(
         items(point.sources) { s ->
             PracticeKnowledgeReview(s, "")
             TextButton(enabled = ready, onClick = { onUnlink(s) }) {
-                Text(if (s.identity == current?.identity) "解除与本题的关联" else "解除与此题的关联")
+                Text("解除与此题的关联")
             }
         }
         val visibleBody = KnowledgeFormat.readingBody(point.title, point.note)

@@ -20,7 +20,8 @@ import com.yiqiu.shirohaquiz.ui.theme.FlowTokens
 @Composable
 internal fun NoteEditor(
     original: KnowledgePoint?, bank: QuizBank?, question: Question?, sharedText: String,
-    ai: Boolean, ready: Boolean, onCancel: () -> Unit, onSave: (KnowledgePoint) -> Unit
+    ai: Boolean, ready: Boolean, onCancel: () -> Unit, questionOnly: Boolean = false,
+    onSave: (KnowledgePoint) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     val focus = LocalFocusManager.current
@@ -29,18 +30,23 @@ internal fun NoteEditor(
     var draft by remember { mutableStateOf(original ?: KnowledgeFormat.draft(bank, question, sharedText, ai)) }
     var tagText by remember { mutableStateOf(draft.tags.joinToString("，")) }
     var preview by remember { mutableStateOf(false) }
+    var showDetails by remember { mutableStateOf(false) }
     var pickBank by remember { mutableStateOf(false) }
     var pickQuestion by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     val chosen = banks.firstOrNull { it.id == draft.bankId }
-    val filtered = remember(chosen, search, draft.sources, pickQuestion) {
-        if (!pickQuestion || chosen == null) emptyList() else chosen.questions.filter { q ->
+    val filtered = remember(chosen, search, draft.sources, pickQuestion, showDetails) {
+        if (!showDetails || !pickQuestion || chosen == null) emptyList() else chosen.questions.filter { q ->
             q.id.isNotBlank() && !draft.linkedTo(chosen.id, q.id) &&
                 (search.isBlank() || q.number.contains(search) || q.question.contains(search, true))
         }
     }
-    val name = draft.title.trim().ifBlank { KnowledgeFormat.suggestedTitle(draft.note) }
+    val name = draft.title.trim().ifBlank {
+        KnowledgeFormat.suggestedTitle(draft.note).ifBlank {
+            if (draft.note.isBlank()) "" else if (questionOnly) "本题笔记" else "学习笔记"
+        }
+    }
     fun body(text: String) {
         when {
             text.length > KnowledgeFormat.MaxNote -> error = "正文超过 12 万字符，请分段保存。"
@@ -56,11 +62,14 @@ internal fun NoteEditor(
             Text(if (preview) "编辑" else "预览")
         }
         Button(enabled = ready && name.isNotBlank(), onClick = {
-            val tags = tagText.split(',', '，', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            val tags = if (tagText == draft.tags.joinToString("，")) draft.tags
+                else tagText.split(',', '，', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
             val next = draft.copy(
-                title = name, tags = tags, origin = draft.origin.trim(),
-                subject = draft.subject.trim().ifBlank { "未分类" },
-                chapter = draft.chapter.trim().ifBlank { "未分类" }
+                title = original?.title?.takeIf { it == draft.title } ?: name,
+                tags = tags,
+                origin = original?.origin?.takeIf { it == draft.origin } ?: draft.origin.trim(),
+                subject = original?.subject?.takeIf { it == draft.subject } ?: draft.subject.trim().ifBlank { "未分类" },
+                chapter = original?.chapter?.takeIf { it == draft.chapter } ?: draft.chapter.trim().ifBlank { "未分类" }
             )
             if (runCatching { KnowledgeFormat.validate(next) }.isSuccess) {
                 focus.clearFocus()
@@ -99,45 +108,62 @@ internal fun NoteEditor(
                     minLines = 4, maxLines = 10, modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(FlowTokens.NestedControl))
             }
-            item { NoteField("标题（留空自动提取）", draft.title) { draft = draft.copy(title = it); error = "" } }
             item {
-                OutlinedButton(onClick = { pickBank = !pickBank; pickQuestion = false },
-                    modifier = Modifier.fillMaxWidth()) {
-                    Text("题库 · " + (chosen?.name ?: if (draft.bankId.isBlank()) "独立笔记" else "原题库不可用"))
-                }
-                if (pickBank) {
-                    TextButton(onClick = { draft = draft.copy(bankId = ""); pickBank = false }) { Text("不指定题库") }
-                }
-            }
-            if (pickBank) items(banks) { b ->
                 TextButton(onClick = {
-                    draft = draft.copy(bankId = b.id)
-                    pickBank = false
-                }) { Text(b.name + " · " + b.groupName) }
+                    showDetails = !showDetails
+                    if (!showDetails) {
+                        pickBank = false
+                        pickQuestion = false
+                        search = ""
+                    }
+                }) {
+                    Text(if (showDetails) "收起" else "更多信息")
+                }
             }
-            item { NoteField("学科", draft.subject) { draft = draft.copy(subject = it); error = "" } }
-            item { NoteField("章节", draft.chapter) { draft = draft.copy(chapter = it); error = "" } }
-            item { NoteField("标签（逗号分隔）", tagText, 1620) { tagText = it; error = "" } }
-            item { NoteField("来源（选填）", draft.origin) { draft = draft.copy(origin = it); error = "" } }
-            items(draft.sources) { src -> Text("关联 · " + src.label, style = MaterialTheme.typography.bodyMedium) }
-            if (chosen != null) {
-                item {
-                    TextButton(onClick = { pickQuestion = !pickQuestion; pickBank = false }) {
-                        Text(if (pickQuestion) "收起选题" else "从题库关联题目")
+            if (showDetails) {
+                item { NoteField("标题（留空自动提取）", draft.title) { draft = draft.copy(title = it); error = "" } }
+                if (questionOnly) item {
+                    Text("题库 · " + (chosen?.name ?: "未指定题库"), style = MaterialTheme.typography.bodyMedium)
+                }
+                else item {
+                    OutlinedButton(onClick = { pickBank = !pickBank; pickQuestion = false },
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text("题库 · " + (chosen?.name ?: if (draft.bankId.isBlank()) "独立笔记" else "原题库不可用"))
+                    }
+                    if (pickBank) {
+                        TextButton(onClick = { draft = draft.copy(bankId = ""); pickBank = false }) { Text("不指定题库") }
                     }
                 }
-                if (pickQuestion) {
-                    item { NoteField("查找题号或题干", search) { search = it } }
-                    items(filtered) { q ->
-                        TextButton(onClick = {
-                            val src = KnowledgeFormat.source(chosen, q)
-                            if (src.resolve(banks) == null) error = "题目编号不唯一，无法安全关联。"
-                            else {
-                                draft = draft.withLinks(draft.sources + src)
-                                error = ""
-                                pickQuestion = false
-                            }
-                        }) { Text(q.number + "  " + q.question.take(84)) }
+                if (!questionOnly && pickBank) items(banks) { b ->
+                    TextButton(onClick = {
+                        draft = draft.copy(bankId = b.id)
+                        pickBank = false
+                    }) { Text(b.name + " · " + b.groupName) }
+                }
+                item { NoteField("学科", draft.subject) { draft = draft.copy(subject = it); error = "" } }
+                item { NoteField("章节", draft.chapter) { draft = draft.copy(chapter = it); error = "" } }
+                item { NoteField("标签（逗号分隔）", tagText, 1620) { tagText = it; error = "" } }
+                item { NoteField("来源（选填）", draft.origin) { draft = draft.copy(origin = it); error = "" } }
+                items(draft.sources) { src -> Text("关联 · " + src.label, style = MaterialTheme.typography.bodyMedium) }
+                if (!questionOnly && chosen != null) {
+                    item {
+                        TextButton(onClick = { pickQuestion = !pickQuestion; pickBank = false }) {
+                            Text(if (pickQuestion) "收起选题" else "从题库关联题目")
+                        }
+                    }
+                    if (pickQuestion) {
+                        item { NoteField("查找题号或题干", search) { search = it } }
+                        items(filtered) { q ->
+                            TextButton(onClick = {
+                                val src = KnowledgeFormat.source(chosen, q)
+                                if (src.resolve(banks) == null) error = "题目编号不唯一，无法安全关联。"
+                                else {
+                                    draft = draft.withLinks(draft.sources + src)
+                                    error = ""
+                                    pickQuestion = false
+                                }
+                            }) { Text(q.number + "  " + q.question.take(84)) }
+                        }
                     }
                 }
             }
