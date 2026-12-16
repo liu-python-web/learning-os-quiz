@@ -54,6 +54,7 @@ fun HomeScreen(
     onGoImport: () -> Unit,
     onGoPractice: () -> Unit,
     onStartBank: (String) -> Unit,
+    onResumeBank: (String) -> Unit,
     onGoExam: () -> Unit,
     onOpenBankList: () -> Unit,
     onOpenBankDetail: (String) -> Unit,
@@ -76,6 +77,9 @@ fun HomeScreen(
         addAll(banks)
     }.distinctBy { it.id }
     val recentBank = commonBanks.firstOrNull { QuizRepository.practiceAvailableQuestionCount(it) > 0 }
+    val savedPractice = if (activePractice || activeExam) null else commonBanks.asSequence()
+        .mapNotNull { bank -> QuizRepository.practiceResumeInfo(bank.id)?.takeIf { it.canResume }?.let { bank to it } }
+        .firstOrNull()
     // These are saved session records, not a live count of answers in incomplete sessions.
     val now = System.currentTimeMillis()
     val todayStart = Calendar.getInstance().apply {
@@ -117,7 +121,7 @@ fun HomeScreen(
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = FlowTokens.Inset, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("学习", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
@@ -129,7 +133,7 @@ fun HomeScreen(
             shape = RoundedCornerShape(FlowTokens.Container),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f)
         ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(FlowTokens.Guide), verticalArrangement = Arrangement.spacedBy(FlowTokens.Guide)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("今日学习 · 已记录 ${todaySessions} 次", modifier = Modifier.weight(1f),
@@ -152,6 +156,12 @@ fun HomeScreen(
                 } else if (activeExam) {
                     Text("模考进行中", style = MaterialTheme.typography.titleLarge)
                     HomePrimary("继续模考", onGoExam)
+                } else if (savedPractice != null) {
+                    val (bank, progress) = savedPractice
+                    Text(bank.name, style = MaterialTheme.typography.titleLarge)
+                    Text("已完成 ${progress.done} / ${progress.total} 题", style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    HomePrimary("继续上次练习") { onResumeBank(bank.id) }
                 } else if (recentBank != null) {
                     Text(recentBank.name, style = MaterialTheme.typography.titleLarge)
                     HomePrimary("开始练习") { onStartBank(recentBank.id) }
@@ -196,7 +206,7 @@ private fun HomePrimary(text: String, onClick: () -> Unit) {
     val interactions = remember { MutableInteractionSource() }
     Button(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).then(pressFeedback(interactions)),
         interactionSource = interactions,
-        shape = LearningBankOptionShape,
+        shape = RoundedCornerShape(FlowTokens.NestedControl),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) { Text(text) }
 }
 

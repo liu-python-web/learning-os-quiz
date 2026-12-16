@@ -80,6 +80,22 @@ class NativeShellContractTest {
         ui.onNodeWithText("统计").assertDoesNotExist()
     }
 
+    @Test fun flowHomeContinuesThePausedQuestionWithItsDraft() {
+        val bank = installSample()
+        ui.setContent { ShirohaQuizTheme(darkTheme = false) { ShirohaAppShell() } }
+        click("题库")
+        click(bank.name)
+        click("新开练习")
+        click("对")
+        ui.onNodeWithContentDescription("返回").performSemanticsAction(SemanticsActions.OnClick)
+        ui.onNodeWithContentDescription("返回").performSemanticsAction(SemanticsActions.OnClick)
+        click("学习")
+        ui.onNodeWithText("继续上次练习").assertIsDisplayed()
+        click("继续上次练习")
+        ui.onNodeWithText("提交答案").assertIsDisplayed()
+        assertEquals(listOf("A"), QuizRepository.selectedAnswer)
+    }
+
     @Test fun oneFullWindowWallpaperSurvivesNavigationAndPracticeIsIndependent() {
         val bank = installSample()
         val prefs = context.getSharedPreferences("learning_os_appearance", Context.MODE_PRIVATE)

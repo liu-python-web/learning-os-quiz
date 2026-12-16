@@ -266,6 +266,10 @@ internal fun ShirohaAppShell(
                                         startBank(bankId, startFresh = true)
                                     }
                                 },
+                                onResumeBank = { bankId ->
+                                    if (QuizRepository.resumeBankPractice(bankId)) openOrReturnTo(MainTab.Practice)
+                                    else navigateTo(MainTab.BankDetail, bankId = bankId)
+                                },
                                 onGoExam = { navigateTo(MainTab.Exam) },
                                 onOpenBankList = { navigateTo(MainTab.BankList) },
                                 onOpenBankDetail = { bankId ->
