@@ -43,6 +43,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import com.yiqiu.shirohaquiz.R
+import com.yiqiu.shirohaquiz.ui.theme.FlowMotionMode
+import com.yiqiu.shirohaquiz.ui.theme.FlowTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,6 +102,13 @@ internal enum class WallpaperSlot(val token: String, val label: String, val defa
 private fun wallpaperChoice(stored: String): HomeWallpaper =
     HomeWallpaper.entries.firstOrNull { it.name == stored } ?: HomeWallpaper.OFF
 private const val ICON_STYLE = "navigation_icon_style"
+private const val FLOW_MOTION = "flow_motion_mode"
+
+@Composable
+internal fun rememberFlowMotion(): FlowMotionMode {
+    val (mode, _) = rememberAppearanceChoice(FLOW_MOTION, FlowMotionMode.STANDARD.name)
+    return FlowMotionMode.stored(mode.value)
+}
 
 @Composable
 private fun rememberAppearanceChoice(key: String, default: String): Pair<MutableState<String>, (String) -> Unit> {
@@ -126,6 +135,15 @@ internal fun AppearanceExtraSettings() {
     Text("全局壁纸覆盖所有页面。普通练习单独设置，关闭后使用纯色背景。",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     WallpaperSlot.entries.forEach { WallpaperOptions(it) }
+    val (motion, setMotion) = rememberAppearanceChoice(FLOW_MOTION, FlowMotionMode.STANDARD.name)
+    PracticeFilterChoice(
+        name = "界面动效",
+        selected = FlowMotionMode.stored(motion.value).name,
+        values = FlowMotionMode.entries.map { it.name },
+        label = { FlowMotionMode.valueOf(it).label },
+        onSelect = { if (it != null) setMotion(it) },
+        showAll = false
+    )
     val (icons, setIcons) = rememberAppearanceChoice(ICON_STYLE, IconStyle.ORIGINAL.name)
     val selectedIcons = IconStyle.entries.firstOrNull { it.name == icons.value } ?: IconStyle.ORIGINAL
     PracticeFilterChoice(
@@ -204,7 +222,7 @@ internal val LocalWallpaperSlot = staticCompositionLocalOf<WallpaperSlot?> { nul
 
 @Composable
 internal fun wallpaperRowColor(): Color = MaterialTheme.colorScheme.background.let {
-    if (LocalWallpaperSlot.current == null) it else it.copy(alpha = .44f)
+    if (LocalWallpaperSlot.current == null) it else it.copy(alpha = FlowTokens.WallpaperRowOpacity)
 }
 
 // Keep the image and edge treatment below the entire window, never fade the content tree.

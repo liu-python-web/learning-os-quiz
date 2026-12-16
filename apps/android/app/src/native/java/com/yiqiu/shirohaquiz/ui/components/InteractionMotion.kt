@@ -12,17 +12,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import com.yiqiu.shirohaquiz.ui.theme.FlowMotionMode
+
+internal val LocalFlowMotion = staticCompositionLocalOf { FlowMotionMode.STANDARD }
 
 // The clickable remains outside this draw transform; feedback does not move the hit area.
 @Composable
 internal fun pressFeedback(source: MutableInteractionSource): Modifier {
     val pressed by source.collectIsPressedAsState()
-    val enabled = ValueAnimator.areAnimatorsEnabled()
+    val mode = LocalFlowMotion.current
+    val enabled = mode != FlowMotionMode.SIMPLE && ValueAnimator.areAnimatorsEnabled()
     val scale = animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.985f else 1f,
+        targetValue = if (pressed && enabled) mode.pressScale else 1f,
         animationSpec = if (enabled) tween(if (pressed) 85 else 135, easing = FastOutSlowInEasing) else snap(),
         label = "entryPress"
     )
@@ -34,10 +39,11 @@ internal fun pressFeedback(source: MutableInteractionSource): Modifier {
 
 @Composable
 internal fun disclosureMotion(expanded: Boolean): Modifier {
-    val enabled = ValueAnimator.areAnimatorsEnabled()
+    val mode = LocalFlowMotion.current
+    val enabled = mode != FlowMotionMode.SIMPLE && ValueAnimator.areAnimatorsEnabled()
     val angle = animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
-        animationSpec = if (enabled) tween(160, easing = FastOutSlowInEasing) else snap(),
+        animationSpec = if (enabled) tween(mode.disclosureMs, easing = FastOutSlowInEasing) else snap(),
         label = "groupDisclosure"
     )
     return Modifier.graphicsLayer { rotationZ = angle.value }
@@ -46,14 +52,15 @@ internal fun disclosureMotion(expanded: Boolean): Modifier {
 // Animate only the incoming tab surface. Keep a single live screen and an unchanged wallpaper.
 @Composable
 internal fun rootEntryMotion(routeName: String, requested: Boolean): Modifier {
-    val enabled = requested && ValueAnimator.areAnimatorsEnabled()
-    val progress = remember(routeName, enabled) { Animatable(if (enabled) 0f else 1f) }
+    val mode = LocalFlowMotion.current
+    val enabled = requested && mode.entryMs > 0 && ValueAnimator.areAnimatorsEnabled()
+    val progress = remember(routeName, enabled, mode) { Animatable(if (enabled) 0f else 1f) }
     LaunchedEffect(progress) {
-        if (enabled) progress.animateTo(1f, tween(160, easing = FastOutSlowInEasing))
+        if (enabled) progress.animateTo(1f, tween(mode.entryMs, easing = FastOutSlowInEasing))
     }
     return if (enabled) Modifier.graphicsLayer {
         val remaining = 1f - progress.value
-        alpha = 1f - 0.08f * remaining
-        translationY = 4.dp.toPx() * remaining
+        alpha = 1f - mode.fadeDepth * remaining
+        translationY = mode.shiftDp.dp.toPx() * remaining
     } else Modifier
 }

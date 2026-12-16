@@ -58,6 +58,25 @@ class AppearanceExtrasTest {
         ui.runOnIdle { assertEquals(IconStyle.ORIGINAL, active) }
     }
 
+    @Test fun selectingFlowMotionPersistsWithoutRewritingWallpaperChoice() {
+        val prefs = RuntimeEnvironment.getApplication()
+            .getSharedPreferences("learning_os_appearance", Context.MODE_PRIVATE)
+        prefs.edit().clear().putString("home_wallpaper", "CONTOUR").commit()
+        try {
+            ui.setContent { ShirohaQuizTheme { Column { AppearanceExtraSettings() } } }
+            ui.onNodeWithText("界面动效：标准").performClick()
+            ui.onNodeWithText("简洁").performClick()
+            ui.onNodeWithText("界面动效：简洁").assertExists()
+            ui.runOnIdle {
+                assertEquals("SIMPLE", prefs.getString("flow_motion_mode", null))
+                assertEquals("CONTOUR", prefs.getString("home_wallpaper", null))
+                assertEquals(2, prefs.all.size)
+            }
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
     @Test fun opacityDefaultsAndPracticeMaximumAreBounded() {
         assertEquals(20, WallpaperSlot.HOME.opacity("not a number"))
         assertEquals(12, WallpaperSlot.PRACTICE.opacity(""))

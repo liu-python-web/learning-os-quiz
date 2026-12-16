@@ -1,0 +1,73 @@
+name: Flow Android emulator comparison
+
+on:
+  push:
+    branches: ['codex/learning-os-quiz-v2.0-flow']
+    paths:
+      - 'apps/android/**'
+      - '.github/workflows/flow-emulator.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flow-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api34-comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      FLOW_BASELINE: 35289b3ae64aac1d8edd28034f25a1d1add992d9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0 emulator system-images;android-34;google_apis;x86_64'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+
+      - name: Build both debuggable APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/flow-baseline" "$FLOW_BASELINE"
+          (cd "$RUNNER_TEMP/flow-baseline/apps/android"; bash gradlew --console=plain :app:assembleNativeDebug)
+          (cd apps/android; bash gradlew --console=plain :app:assembleNativeDebug)
+
+      - name: Boot the isolated API 34 emulator and compare
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          mkdir -p flow-emulator-results
+          avdmanager create avd --force --name flow-ci --package 'system-images;android-34;google_apis;x86_64' <<< no
+          emulator -avd flow-ci -port 5560 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > flow-emulator-results/emulator.log 2>&1 &
+          trap 'adb -s emulator-5560 emu kill >/dev/null 2>&1 || true' EXIT
+          timeout 120 adb -s emulator-5560 wait-for-device
+          timeout 180 bash -c 'until [ "$(adb -s emulator-5560 shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          adb -s emulator-5560 shell input keyevent KEYCODE_WAKEUP
+          adb -s emulator-5560 shell wm dismiss-keyguard
+          git rev-parse HEAD > flow-emulator-results/candidate.sha
+          printf '%s\n' "$FLOW_BASELINE" > flow-emulator-results/baseline.sha
+          python3 apps/android/scripts/flow-emulator-compare.py --baseline "$RUNNER_TEMP/flow-baseline/apps/android/app/build/outputs/apk/native/debug/app-native-debug.apk" --candidate apps/android/app/build/outputs/apk/native/debug/app-native-debug.apk --out flow-emulator-results
+
+      - name: Upload emulator evidence
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flow-emulator-api34
+          path: flow-emulator-results/
+          if-no-files-found: ignore
+          retention-days: 14

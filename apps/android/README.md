@@ -39,6 +39,6 @@ bash ./gradlew assembleNativeDebug   # 原生 Compose
 ## 目录说明
 
 - `app/`：Android 应用模块
-- `app/src/main/assets/web/`：WebView 加载的 Web 资源
+- `app/src/web/assets/web/`：WebView 加载的 Web 资源
 - `app/src/web/res/`：Web flavor 专属图标资源
 - `gradle/`：Gradle Wrapper

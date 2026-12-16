@@ -25,12 +25,12 @@ printf '%s\n' "$signature"
 grep -qx 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$signature"
 
 mkdir -p "$artifact_dir"
-cp -- "$apk" "$artifact_dir/Learning-OS-Quiz-motion-preview.apk"
+cp -- "$apk" "$artifact_dir/Learning-OS-Quiz-Flow-Edition-V2.0.apk"
 printf '%s\n' "$metadata" > "$artifact_dir/APK-METADATA.txt"
 printf '%s\n' "$signature" > "$artifact_dir/APK-SIGNATURE.txt"
 cp -- "$repo_dir/LICENSE" "$repo_dir/THIRD_PARTY_NOTICES.md" "$artifact_dir/"
 cp -R -- "$repo_dir/LICENSES" "$artifact_dir/"
 git -C "$repo_dir" rev-parse HEAD > "$artifact_dir/SOURCE-COMMIT.txt"
 cd -- "$artifact_dir"
-sha256sum Learning-OS-Quiz-motion-preview.apk > SHA256SUMS.txt
+sha256sum Learning-OS-Quiz-Flow-Edition-V2.0.apk > SHA256SUMS.txt
 cat SHA256SUMS.txt

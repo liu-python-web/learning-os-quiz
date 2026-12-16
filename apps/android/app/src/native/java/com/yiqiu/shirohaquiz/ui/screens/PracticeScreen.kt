@@ -95,7 +95,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -1132,6 +1131,13 @@ internal fun PracticeScreen(
             } else {
                 "第 ${QuizRepository.practiceIndex + 1} / ${practiceQuestions.size} 题"
             }
+            // Keep all three saved font choices and Android font scaling; the default
+            // uses a calmer reading size than the old semibold headline.
+            val (stemSize, stemLeading) = when (QuizRepository.questionFontSizeMode) {
+                "small" -> 16.sp to 24.sp
+                "large" -> 26.sp to 38.sp
+                else -> 17.sp to 27.sp
+            }
             MathText(
                 text = question.question,
                 modifier = (if (QuizRepository.screenReaderAssistEnabled) {
@@ -1142,20 +1148,19 @@ internal fun PracticeScreen(
                 } else {
                     Modifier
                 }).questionInkLayer(questionInk, "stem"),
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontFamily = FontFamily.Serif,
-                    fontSize = QuizRepository.questionFontSizeSp().sp,
-                    lineHeight = QuizRepository.questionLineHeightSp().sp
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = stemSize,
+                    lineHeight = stemLeading
                 ),
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.Normal
             )
             if (question.images.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 Box(modifier = Modifier.fillMaxWidth().questionInkLayer(questionInk, "images")) {
                 QuestionImagesBlock(question.imagesAt("stem"), maxPreviewHeight = 360.dp, showMeta = true)
                 }
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
 
             when (question.type) {
                 QuestionType.CLOZE -> {
@@ -1385,8 +1390,8 @@ internal fun PracticeScreen(
                             ?.let { practiceAnalysisForDisplay(it, displayOptions) }
                             ?.let(::formatAnalysisForDisplay)
                             ?: "暂无解析",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Serif, lineHeight = 23.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp, lineHeight = 25.sp),
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     QuestionImagesBlock(question.imagesAt("analysis"))
                 }
@@ -2389,7 +2394,11 @@ private fun CompactPracticeChip(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             color = if (selected) MaterialTheme.colorScheme.primary else ShirohaColors.TextSecondary,
             fontWeight = FontWeight.SemiBold,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                fontFeatureSettings = "tnum"
+            ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -2616,15 +2625,15 @@ private fun AnswerResultCapsule(correct: Boolean, selfAssessed: Boolean = false)
         border = BorderStroke(ShirohaDimens.Hairline, accent.copy(alpha = 0.42f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             if (correct) {
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = text,
-                    modifier = Modifier.size(15.dp),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
                     tint = accent
                 )
             } else {
@@ -2635,10 +2644,10 @@ private fun AnswerResultCapsule(correct: Boolean, selfAssessed: Boolean = false)
                     color = accent
                 )
             }
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = text,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, lineHeight = 18.sp),
                 fontWeight = FontWeight.SemiBold,
                 color = accent
             )

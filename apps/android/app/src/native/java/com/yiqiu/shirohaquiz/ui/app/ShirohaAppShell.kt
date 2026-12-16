@@ -20,6 +20,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +38,9 @@ import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.components.DocumentTaskCapsule
 import com.yiqiu.shirohaquiz.ui.components.rootEntryMotion
+import com.yiqiu.shirohaquiz.ui.components.LocalFlowMotion
+import com.yiqiu.shirohaquiz.ui.screens.rememberFlowMotion
+import com.yiqiu.shirohaquiz.ui.theme.FlowTokens
 import com.yiqiu.shirohaquiz.ui.components.WebDavTaskCapsule
 import com.yiqiu.shirohaquiz.ui.screens.AboutScreen
 import com.yiqiu.shirohaquiz.ui.screens.AiSettingsScreen
@@ -212,7 +216,9 @@ internal fun ShirohaAppShell(
     val wallpaperSlot = if (currentTab == MainTab.Practice && QuizRepository.practiceQuestions.isNotEmpty()) {
         WallpaperSlot.PRACTICE
     } else WallpaperSlot.HOME
+    val flowMotion = rememberFlowMotion()
     WallpaperHost(wallpaperSlot) { hasWallpaper ->
+      CompositionLocalProvider(LocalFlowMotion provides flowMotion) {
         val root = currentTab in rootTabs
         Scaffold(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, bottomBar = {
             if (root) {
@@ -226,7 +232,7 @@ internal fun ShirohaAppShell(
                     WebDavTaskCapsule(visible = true, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         onOpen = { navigateTo(MainTab.CloudBackup) })
                     NavigationBar(
-                        containerColor = if (hasWallpaper) MaterialTheme.colorScheme.surface.copy(alpha = .54f)
+                        containerColor = if (hasWallpaper) MaterialTheme.colorScheme.surface.copy(alpha = FlowTokens.NavigationOpacity)
                             else NavigationBarDefaults.containerColor,
                         tonalElevation = if (hasWallpaper) 0.dp else NavigationBarDefaults.Elevation
                     ) {
@@ -392,5 +398,6 @@ internal fun ShirohaAppShell(
                 }
             }
         }
+      }
     }
 }
