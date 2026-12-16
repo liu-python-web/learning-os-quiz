@@ -5,85 +5,86 @@ import androidx.compose.ui.unit.dp
 
 object ShirohaColors {
     var isDarkMode: Boolean = false
+    internal var isInkDisplay: Boolean = false
     internal var customSelectionBackground: Color? = null
     internal var customSelectionBorder: Color? = null
 
     val BgApp: Color
-        get() = if (isDarkMode) Color(0xFF0E1627) else Color(0xFFF4F6FB)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xFF0E1627) else Color(0xFFF4F6FB)
     val BgElevated: Color
-        get() = if (isDarkMode) Color(0xFF13203A) else Color(0xFFFBFCFE)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xFF13203A) else Color(0xFFFBFCFE)
     val BgDeepFocus = Color(0xFF0E1627)
 
     val BgGradientTop: Color
-        get() = if (isDarkMode) Color(0xFF0E1627) else Color(0xFFF7F9FF)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xFF0E1627) else Color(0xFFF7F9FF)
     val BgGradientMiddle: Color
-        get() = if (isDarkMode) Color(0xFF101B31) else Color(0xFFF1F4FB)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xFF101B31) else Color(0xFFF1F4FB)
     val BgGradientBottom: Color
-        get() = if (isDarkMode) Color(0xFF15213A) else Color(0xFFF6F7FB)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xFF15213A) else Color(0xFFF6F7FB)
 
     val CardGlass: Color
-        get() = if (isDarkMode) Color(0xD91A2742) else Color(0xC7FFFFFF)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xD91A2742) else Color(0xC7FFFFFF)
     val CardSoft: Color
-        get() = if (isDarkMode) Color(0xE617233D) else Color(0xE6FFFFFF)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xE617233D) else Color(0xE6FFFFFF)
     val CardMuted: Color
-        get() = if (isDarkMode) Color(0xFF1B2844) else Color(0xFFF7F9FD)
+        get() = if (isInkDisplay) Color(0xFFF2F2F2) else if (isDarkMode) Color(0xFF1B2844) else Color(0xFFF7F9FD)
     val CardWhite84: Color
-        get() = if (isDarkMode) Color(0xD61A2742) else Color.White.copy(alpha = 0.84f)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xD61A2742) else Color.White.copy(alpha = 0.84f)
     val CardWhite86: Color
-        get() = if (isDarkMode) Color(0xDB1B2945) else Color.White.copy(alpha = 0.86f)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xDB1B2945) else Color.White.copy(alpha = 0.86f)
     val CardWhite78: Color
-        get() = if (isDarkMode) Color(0xC71A2742) else Color.White.copy(alpha = 0.78f)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xC71A2742) else Color.White.copy(alpha = 0.78f)
     val CardWhite72: Color
-        get() = if (isDarkMode) Color(0xB817233D) else Color.White.copy(alpha = 0.72f)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xB817233D) else Color.White.copy(alpha = 0.72f)
     val CardWhite68: Color
-        get() = if (isDarkMode) Color(0xAD17233D) else Color.White.copy(alpha = 0.68f)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xAD17233D) else Color.White.copy(alpha = 0.68f)
     val CardWhite62: Color
-        get() = if (isDarkMode) Color(0x9E17233D) else Color.White.copy(alpha = 0.62f)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0x9E17233D) else Color.White.copy(alpha = 0.62f)
     val BottomBar: Color
-        get() = if (isDarkMode) Color(0xF0121D33) else Color.White.copy(alpha = 0.82f)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xF0121D33) else Color.White.copy(alpha = 0.82f)
 
     val LineSoft: Color
-        get() = if (isDarkMode) Color(0x40B7C8E8) else Color(0x38A0AEC0)
+        get() = if (isInkDisplay) Color(0xFF757575) else if (isDarkMode) Color(0x40B7C8E8) else Color(0x38A0AEC0)
     val LineStrong: Color
-        get() = if (isDarkMode) Color(0xFF334462) else Color(0xFFD8E0EF)
+        get() = if (isInkDisplay) Color(0xFF404040) else if (isDarkMode) Color(0xFF334462) else Color(0xFFD8E0EF)
     val LineSelected: Color
-        get() = customSelectionBorder ?: if (isDarkMode) Color(0xFF91AFFF) else Color(0xFF85A7FF)
+        get() = if (isInkDisplay) Color.Black else customSelectionBorder ?: if (isDarkMode) Color(0xFF91AFFF) else Color(0xFF85A7FF)
 
     val TextPrimary: Color
-        get() = if (isDarkMode) Color(0xFFF8FAFC) else Color(0xFF101828)
+        get() = if (isInkDisplay) Color.Black else if (isDarkMode) Color(0xFFF8FAFC) else Color(0xFF101828)
     val TextSecondary: Color
-        get() = if (isDarkMode) Color(0xFFB8C2D6) else Color(0xFF667085)
+        get() = if (isInkDisplay) Color(0xFF252525) else if (isDarkMode) Color(0xFFB8C2D6) else Color(0xFF667085)
     val TextTertiary: Color
-        get() = if (isDarkMode) Color(0xFF8794AA) else Color(0xFF94A3B8)
+        get() = if (isInkDisplay) Color(0xFF424242) else if (isDarkMode) Color(0xFF8794AA) else Color(0xFF94A3B8)
     val TextOnBrand: Color
-        get() = if (isDarkMode) Color(0xFF0F172A) else Color.White
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xFF0F172A) else Color.White
     val TextWarning: Color
-        get() = if (isDarkMode) Color(0xFFF9C46B) else Color(0xFF9A6700)
+        get() = if (isInkDisplay) Color.Black else if (isDarkMode) Color(0xFFF9C46B) else Color(0xFF9A6700)
     val IconWarning: Color
-        get() = if (isDarkMode) Color(0xFFF4B348) else Color(0xFFE29A00)
+        get() = if (isInkDisplay) Color.Black else if (isDarkMode) Color(0xFFF4B348) else Color(0xFFE29A00)
 
     val BrandPrimary: Color
-        get() = if (isDarkMode) Color(0xFF89A7FF) else Color(0xFF4F7CFF)
+        get() = if (isInkDisplay) Color.Black else if (isDarkMode) Color(0xFF89A7FF) else Color(0xFF4F7CFF)
     val BrandPrimarySoft: Color
-        get() = customSelectionBackground ?: if (isDarkMode) Color(0xFF243A63) else Color(0xFFEAF0FF)
+        get() = if (isInkDisplay) Color(0xFFE4E4E4) else customSelectionBackground ?: if (isDarkMode) Color(0xFF243A63) else Color(0xFFEAF0FF)
     val BrandSecondary: Color
-        get() = if (isDarkMode) Color(0xFFB7C8FF) else Color(0xFF6C8EEA)
+        get() = if (isInkDisplay) Color(0xFF2B2B2B) else if (isDarkMode) Color(0xFFB7C8FF) else Color(0xFF6C8EEA)
 
     val OptionLabelIdle: Color
-        get() = if (isDarkMode) Color(0xFF25324F) else Color(0xFFF3F5FA)
+        get() = if (isInkDisplay) Color(0xFFEFEFEF) else if (isDarkMode) Color(0xFF25324F) else Color(0xFFF3F5FA)
 
     val StateSuccess: Color
-        get() = if (isDarkMode) Color(0xFF5FE3A2) else Color(0xFF14643F)
+        get() = if (isInkDisplay) Color.Black else if (isDarkMode) Color(0xFF5FE3A2) else Color(0xFF14643F)
     val StateSuccessSoft: Color
-        get() = if (isDarkMode) Color(0xFF123A2A) else Color(0xFFDDF7EA)
+        get() = if (isInkDisplay) Color.White else if (isDarkMode) Color(0xFF123A2A) else Color(0xFFDDF7EA)
     val StateWarning: Color
-        get() = if (isDarkMode) Color(0xFFF9B955) else Color(0xFFF79009)
+        get() = if (isInkDisplay) Color(0xFF262626) else if (isDarkMode) Color(0xFFF9B955) else Color(0xFFF79009)
     val StateWarningSoft: Color
-        get() = if (isDarkMode) Color(0xFF3B2B12) else Color(0xFFFFF7E8)
+        get() = if (isInkDisplay) Color(0xFFD8D8D8) else if (isDarkMode) Color(0xFF3B2B12) else Color(0xFFFFF7E8)
     val StateDanger: Color
-        get() = if (isDarkMode) Color(0xFFFF8A80) else Color(0xFFA82C26)
+        get() = if (isInkDisplay) Color.Black else if (isDarkMode) Color(0xFFFF8A80) else Color(0xFFA82C26)
     val StateDangerSoft: Color
-        get() = if (isDarkMode) Color(0xFF3B1E24) else Color(0xFFFEECEC)
+        get() = if (isInkDisplay) Color(0xFFD0D0D0) else if (isDarkMode) Color(0xFF3B1E24) else Color(0xFFFEECEC)
 }
 
 object ShirohaRadius {

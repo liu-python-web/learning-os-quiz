@@ -186,13 +186,13 @@ class MathRichTextTest {
         show {
             QuizOptionCard(
                 label = "A", text = "\$x^2\$", selected = true,
-                resultStyle = QuizOptionResultStyle.Wrong, compact = true,
+                resultStyle = QuizOptionResultStyle.Wrong,
                 onClick = { clicks++ }
             )
         }
         val option = nodes().single { it.config.getOrNull(SemanticsActions.OnClick) != null }
         assertEquals("已选中，回答错误", option.config[SemanticsProperties.StateDescription])
-        assertEquals(listOf("A.", "x²"), option.config[SemanticsProperties.Text].map { it.text })
+        assertEquals(listOf("A", "x²"), option.config[SemanticsProperties.Text].map { it.text })
         assertTrue(option.config[SemanticsActions.OnClick].action!!.invoke())
         assertEquals(1, clicks)
     }

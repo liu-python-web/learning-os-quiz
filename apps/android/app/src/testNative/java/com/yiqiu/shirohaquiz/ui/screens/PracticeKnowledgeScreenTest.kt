@@ -9,6 +9,7 @@ import androidx.compose.ui.text.AnnotatedString
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.knowledge.KnowledgeNotebook
+import com.yiqiu.shirohaquiz.knowledge.KnowledgeFormat
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import org.junit.Assert.*
 import org.junit.Rule
@@ -34,7 +35,8 @@ class PracticeKnowledgeScreenTest {
         assertTrue(QuizRepository.startPracticeSession(2, emptySet(), randomize = false))
         val review = mutableStateOf(false)
         ui.setContent { if (review.value) KnowledgePointsScreen({}) else PracticeScreen() }
-        ui.onNodeWithText("记知识点").assertDoesNotExist()
+        waitFor("记录知识点")
+        ui.onNodeWithText("弱酸在水中部分电离。").assertDoesNotExist()
         ui.runOnIdle {
             QuizRepository.toggleAnswer("B", multiple = false)
             assertTrue(requireNotNull(QuizRepository.submitPracticeQuestion()).correct)
@@ -43,16 +45,20 @@ class PracticeKnowledgeScreenTest {
         val results = QuizRepository.practiceAnswerResults.toMap()
         val drafts = QuizRepository.practiceDraftAnswers.toMap()
         click("收起解析")
-        ui.onNodeWithText("记知识点").assertDoesNotExist()
+        ui.onNodeWithText("弱酸在水中部分电离。").assertDoesNotExist()
         click("展开解析")
-        click("记知识点")
+        click("记录知识点")
+        waitFor("添加知识点")
+        click("添加知识点")
         enter("不保存这条")
         click("取消")
         assertTrue(KnowledgeNotebook(context).read().isEmpty())
-        click("记知识点")
+        click("添加知识点")
         enter("先写平衡式，再看能否近似。")
         click("保存知识点")
-        waitFor("已保存到「我的 → 知识点」")
+        waitFor("查看笔记")
+        click("关闭")
+        waitFor("已记录知识点 · 1")
         assertEquals(0, QuizRepository.practiceIndex)
         assertEquals(key, QuizRepository.currentPracticeSessionKey())
         assertEquals(results, QuizRepository.practiceAnswerResults.toMap())
@@ -62,6 +68,8 @@ class PracticeKnowledgeScreenTest {
         assertEquals("电离平衡", point.chapter)
         assertEquals("acid1", point.source?.resolve(QuizRepository.banks)?.id)
         ui.runOnIdle { review.value = true }
+        waitFor("查看笔记")
+        click("查看笔记")
         waitFor("查看原题与解析")
         click("查看原题与解析")
         ui.onNodeWithText("题库中的当前版本").assertExists()
@@ -69,8 +77,51 @@ class PracticeKnowledgeScreenTest {
         assertEquals(results, QuizRepository.practiceAnswerResults.toMap())
     }
 
-    private fun click(label: String) =
-        ui.onNode(hasText(label) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+    @Test fun liveCountsSeparateBanksAndKeepDraftAfterOpeningNotes() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        QuizRepository.resetForTesting()
+        QuizRepository.init(context)
+        val first = Question(id = "shared", type = QuestionType.SHORT, question = "说明原因。", category = "原理")
+        val second = first.copy(id = "second", question = "写出表达式。")
+        QuizRepository.saveReviewedBank(context, "示例", "课程", null, listOf(first, second))
+        assertTrue(QuizRepository.startPracticeSession(2, setOf(QuestionType.SHORT), randomize = false))
+        val bank = requireNotNull(QuizRepository.currentPracticeSourceBank())
+        val note = requireNotNull(KnowledgeFormat.fromPractice(bank, first, "第一个知识点"))
+        val extra = KnowledgeFormat.source(bank, second)
+        val sameIdOtherBank = note.copy(source = note.source!!.copy(bankId = "a-different-bank"))
+        val paired = note.withLinks(note.sources + extra + extra)
+        assertEquals(1, practiceNoteCounts(listOf(paired, sameIdOtherBank))[bank.id to first.id])
+        assertEquals(1, practiceNoteCounts(listOf(paired))[bank.id to second.id])
+        val store = KnowledgeNotebook(context)
+        store.save(null, paired)
+        QuizRepository.updatePracticeTextAnswer("我的草稿")
+        val draft = QuizRepository.selectedAnswer.toList()
+        ui.setContent { PracticeScreen() }
+        waitFor("已记录知识点 · 1")
+        val additional = requireNotNull(KnowledgeFormat.fromPractice(bank, first, "第二个知识点"))
+        val saved = store.save(null, additional)
+        waitFor("已记录知识点 · 2")
+        click("已记录知识点 · 2")
+        waitFor("关联已有笔记")
+        ui.onNodeWithText("粘贴 AI 解答").assertExists()
+        click("关闭")
+        assertEquals(draft, QuizRepository.selectedAnswer.toList())
+        assertNull(QuizRepository.practiceLastResult)
+        assertEquals(0, QuizRepository.practiceIndex)
+        store.delete(saved)
+        waitFor("已记录知识点 · 1")
+        val original = store.read().single()
+        store.save(original, original.withLinks(listOf(extra)))
+        waitFor("记录知识点")
+        assertEquals(extra, store.read().single().source)
+        assertEquals(draft, QuizRepository.selectedAnswer.toList())
+    }
+
+    private fun click(label: String) {
+        val button = hasText(label) and hasClickAction()
+        ui.waitUntil(10000) { ui.onAllNodes(button and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(button).performSemanticsAction(SemanticsActions.OnClick)
+    }
 
     private fun enter(text: String) =
         ui.onNode(hasText("我的理解") and hasSetTextAction())

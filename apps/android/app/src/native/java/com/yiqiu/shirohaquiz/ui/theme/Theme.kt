@@ -5,12 +5,39 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import com.yiqiu.shirohaquiz.ui.screens.rememberInkDisplayEnabled
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.state.ThemeAccent
 import com.yiqiu.shirohaquiz.state.normalizeThemeAccentHex
+
+/** Paper is a display override, never a replacement for the user's color preferences. */
+internal val LocalInkDisplay = staticCompositionLocalOf { false }
+
+internal val InkColors = lightColorScheme(
+    primary = Color.Black, onPrimary = Color.White,
+    primaryContainer = Color(0xFFE2E2E2), onPrimaryContainer = Color.Black,
+    inversePrimary = Color.White,
+    secondary = Color(0xFF202020), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFD4D4D4), onSecondaryContainer = Color.Black,
+    tertiary = Color(0xFF363636), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFEAEAEA), onTertiaryContainer = Color.Black,
+    background = Color.White, onBackground = Color.Black,
+    surface = Color.White, onSurface = Color.Black,
+    surfaceVariant = Color(0xFFF4F4F4), onSurfaceVariant = Color(0xFF292929),
+    surfaceTint = Color.Transparent, inverseSurface = Color(0xFF202020), inverseOnSurface = Color.White,
+    surfaceDim = Color(0xFFEBEBEB), surfaceBright = Color.White,
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color.White,
+    surfaceContainer = Color.White, surfaceContainerHigh = Color(0xFFF7F7F7),
+    surfaceContainerHighest = Color(0xFFF0F0F0),
+    error = Color.Black, onError = Color.White,
+    errorContainer = Color(0xFFDADADA), onErrorContainer = Color.Black,
+    outline = Color(0xFF505050), outlineVariant = Color(0xFF757575), scrim = Color.Black
+)
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF3457BE),
@@ -106,17 +133,23 @@ fun ShirohaQuizTheme(
     darkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    ShirohaColors.isDarkMode = darkTheme
-
+    val ink = rememberInkDisplayEnabled()
     val accent = QuizRepository.themeAccent
     val customHex = QuizRepository.customThemeAccentHex
-    val colors = remember(darkTheme, accent, customHex) { learningColorScheme(darkTheme, accent, customHex) }
-    ShirohaColors.customSelectionBackground = if (accent == ThemeAccent.CUSTOM) colors.primaryContainer else null
-    ShirohaColors.customSelectionBorder = if (accent == ThemeAccent.CUSTOM) colors.primary else null
+    val colors = remember(ink, darkTheme, accent, customHex) {
+        if (ink) InkColors else learningColorScheme(darkTheme, accent, customHex)
+    }
+    // Legacy non-composable color accessors are still used by the exam and review UI.
+    ShirohaColors.isDarkMode = darkTheme && !ink
+    ShirohaColors.isInkDisplay = ink
+    ShirohaColors.customSelectionBackground = if (!ink && accent == ThemeAccent.CUSTOM) colors.primaryContainer else null
+    ShirohaColors.customSelectionBorder = if (!ink && accent == ThemeAccent.CUSTOM) colors.primary else null
 
-    MaterialTheme(
-        colorScheme = colors,
-        typography = ShirohaTypography,
-        content = content
-    )
+    CompositionLocalProvider(LocalInkDisplay provides ink) {
+        MaterialTheme(
+            colorScheme = colors,
+            typography = ShirohaTypography,
+            content = content
+        )
+    }
 }

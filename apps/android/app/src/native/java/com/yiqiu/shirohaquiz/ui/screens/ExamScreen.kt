@@ -775,7 +775,7 @@ private fun ActiveExamPanel(onBack: () -> Unit) {
                     )
                     }
                     QuestionImagesBlock(examQuestion.imagesAt("option:${option.originalKey}"))
-                    Spacer(Modifier.height(if (QuizRepository.compactOptionsEnabled) 8.dp else 10.dp))
+                    Spacer(Modifier.height(10.dp))
                 }
             }
 
@@ -1144,12 +1144,12 @@ private fun Modifier.questionSwipeNavigation(
     onSwipeRight: () -> Unit
 ): Modifier {
     val thresholdPx = with(LocalDensity.current) { 80.dp.toPx() }
-    val maxOffsetPx = with(LocalDensity.current) { 28.dp.toPx() }
+    val maxOffsetPx = if (com.yiqiu.shirohaquiz.ui.theme.LocalInkDisplay.current) 0f else with(LocalDensity.current) { 28.dp.toPx() }
     val swipeOffset = remember { Animatable(0f) }
     val swipeScope = rememberCoroutineScope()
 
     fun resetSwipeOffset() {
-        swipeScope.launch { swipeOffset.animateTo(0f, animationSpec = tween(durationMillis = 130)) }
+        if (maxOffsetPx > 0f) swipeScope.launch { swipeOffset.animateTo(0f, animationSpec = tween(durationMillis = 130)) }
     }
 
     val offsetFraction = if (maxOffsetPx > 0f) {
@@ -1168,12 +1168,12 @@ private fun Modifier.questionSwipeNavigation(
             detectHorizontalDragGestures(
                 onDragStart = {
                     dragAmount = 0f
-                    swipeScope.launch { swipeOffset.stop() }
+                    if (maxOffsetPx > 0f) swipeScope.launch { swipeOffset.stop() }
                 },
                 onHorizontalDrag = { _, dragDelta ->
                     dragAmount += dragDelta
                     val visualOffset = (dragAmount * 0.34f).coerceIn(-maxOffsetPx, maxOffsetPx)
-                    swipeScope.launch { swipeOffset.snapTo(visualOffset) }
+                    if (maxOffsetPx > 0f) swipeScope.launch { swipeOffset.snapTo(visualOffset) }
                 },
                 onDragCancel = {
                     dragAmount = 0f

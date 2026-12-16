@@ -328,8 +328,6 @@ object QuizRepository {
         private set
     var practicePreferUnseenEnabled by mutableStateOf(false)
         private set
-    var screenReaderAssistEnabled by mutableStateOf(false)
-        private set
     var examAutoNextEnabled by mutableStateOf(false)
         private set
     var examOptionShuffleEnabled by mutableStateOf(false)
@@ -394,8 +392,6 @@ object QuizRepository {
     var questionFontSizeMode by mutableStateOf("standard")
         private set
     var optionFontSizeMode by mutableStateOf("standard")
-        private set
-    var compactOptionsEnabled by mutableStateOf(false)
         private set
     var aiProvider by mutableStateOf("DeepSeek")
         private set
@@ -608,7 +604,6 @@ object QuizRepository {
         practiceQuickEditEnabled = prefs.getBoolean(KEY_PRACTICE_QUICK_EDIT_ENABLED, false)
         practiceOptionShuffleEnabled = prefs.getBoolean(KEY_PRACTICE_OPTION_SHUFFLE_ENABLED, false)
         practicePreferUnseenEnabled = prefs.getBoolean(KEY_PRACTICE_PREFER_UNSEEN_ENABLED, false)
-        screenReaderAssistEnabled = prefs.getBoolean(KEY_SCREEN_READER_ASSIST_ENABLED, false)
         examAutoNextEnabled = prefs.getBoolean(KEY_EXAM_AUTO_NEXT_ENABLED, false)
         examOptionShuffleEnabled = prefs.getBoolean(KEY_EXAM_OPTION_SHUFFLE_ENABLED, false)
         wrongBookSmartReviewEnabled = prefs.getBoolean(KEY_WRONG_BOOK_SMART_REVIEW_ENABLED, false)
@@ -673,13 +668,17 @@ object QuizRepository {
         themeAccent = ThemeAccent.entries.firstOrNull {
             it.name == preferredAccent && (it != ThemeAccent.CUSTOM || customThemeAccentHex != null)
         } ?: ThemeAccent.BRAND
-        if (prefs.contains(KEY_SHIROHA_MODE_ENABLED) || prefs.contains(KEY_TABLET_SIDE_NAVIGATION_ENABLED)) {
-            prefs.edit().remove(KEY_SHIROHA_MODE_ENABLED).remove(KEY_TABLET_SIDE_NAVIGATION_ENABLED).apply()
+        // Retire layout/assist toggles, never touch annotation content or its existing access.
+        val retired = listOf(KEY_SHIROHA_MODE_ENABLED, KEY_TABLET_SIDE_NAVIGATION_ENABLED,
+            KEY_COMPACT_OPTIONS_ENABLED, KEY_SCREEN_READER_ASSIST_ENABLED)
+        if (retired.any(prefs::contains)) {
+            val edit = prefs.edit()
+            retired.forEach { edit.remove(it) }
+            edit.apply()
         }
         phoneInkAnnotationsEnabled = prefs.getBoolean(KEY_PHONE_INK_ANNOTATIONS_ENABLED, false)
         questionFontSizeMode = normalizeReadingSizeMode(prefs.getString(KEY_QUESTION_FONT_SIZE_MODE, "standard"))
         optionFontSizeMode = normalizeReadingSizeMode(prefs.getString(KEY_OPTION_FONT_SIZE_MODE, "standard"))
-        compactOptionsEnabled = prefs.getBoolean(KEY_COMPACT_OPTIONS_ENABLED, false)
         aiProvider = prefs.getString(KEY_AI_PROVIDER, "DeepSeek") ?: "DeepSeek"
         aiApiBaseUrl = prefs.getString(KEY_AI_API_BASE_URL, "") ?: ""
         val loadedAiKey = aiKeyStore(context).load()
@@ -2305,12 +2304,6 @@ object QuizRepository {
         persist()
     }
 
-    fun setScreenReaderAssistEnabled(context: Context, enabled: Boolean) {
-        appContext = context.applicationContext
-        screenReaderAssistEnabled = enabled
-        persist()
-    }
-
     fun setExamAutoNextEnabled(context: Context, enabled: Boolean) {
         appContext = context.applicationContext
         examAutoNextEnabled = enabled
@@ -2506,12 +2499,6 @@ object QuizRepository {
         return true
     }
 
-    fun setPhoneInkAnnotationsEnabled(context: Context, enabled: Boolean) {
-        appContext = context.applicationContext
-        phoneInkAnnotationsEnabled = enabled
-        persist()
-    }
-
     fun setQuestionFontSizeMode(context: Context, mode: String) {
         appContext = context.applicationContext
         questionFontSizeMode = normalizeReadingSizeMode(mode)
@@ -2521,12 +2508,6 @@ object QuizRepository {
     fun setOptionFontSizeMode(context: Context, mode: String) {
         appContext = context.applicationContext
         optionFontSizeMode = normalizeReadingSizeMode(mode)
-        persist()
-    }
-
-    fun setCompactOptionsEnabled(context: Context, enabled: Boolean) {
-        appContext = context.applicationContext
-        compactOptionsEnabled = enabled
         persist()
     }
 
@@ -6139,7 +6120,6 @@ object QuizRepository {
             .putBoolean(KEY_PRACTICE_QUICK_EDIT_ENABLED, practiceQuickEditEnabled)
             .putBoolean(KEY_PRACTICE_OPTION_SHUFFLE_ENABLED, practiceOptionShuffleEnabled)
             .putBoolean(KEY_PRACTICE_PREFER_UNSEEN_ENABLED, practicePreferUnseenEnabled)
-            .putBoolean(KEY_SCREEN_READER_ASSIST_ENABLED, screenReaderAssistEnabled)
             .putBoolean(KEY_EXAM_AUTO_NEXT_ENABLED, examAutoNextEnabled)
             .putBoolean(KEY_EXAM_OPTION_SHUFFLE_ENABLED, examOptionShuffleEnabled)
             .putBoolean(KEY_WRONG_BOOK_SMART_REVIEW_ENABLED, wrongBookSmartReviewEnabled)
@@ -6172,7 +6152,6 @@ object QuizRepository {
             .putBoolean(KEY_PHONE_INK_ANNOTATIONS_ENABLED, phoneInkAnnotationsEnabled)
             .putString(KEY_QUESTION_FONT_SIZE_MODE, questionFontSizeMode)
             .putString(KEY_OPTION_FONT_SIZE_MODE, optionFontSizeMode)
-            .putBoolean(KEY_COMPACT_OPTIONS_ENABLED, compactOptionsEnabled)
             .putString(KEY_AI_PROVIDER, aiProvider)
             .putString(KEY_AI_API_BASE_URL, aiApiBaseUrl)
             .putString(KEY_AI_MODEL_NAME, aiModelName)

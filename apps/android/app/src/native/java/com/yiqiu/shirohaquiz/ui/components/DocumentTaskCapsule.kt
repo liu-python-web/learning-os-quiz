@@ -45,13 +45,13 @@ fun DocumentTaskCapsule(
         shape = RoundedCornerShape(ShirohaRadius.Pill),
         color = ShirohaColors.CardWhite86,
         border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSelected),
-        shadowElevation = 5.dp
+        shadowElevation = if (ShirohaColors.isInkDisplay) 0.dp else 5.dp
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (task.isWorking) {
+            if (task.isWorking && !ShirohaColors.isInkDisplay) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(22.dp),
                     strokeWidth = 2.5.dp,

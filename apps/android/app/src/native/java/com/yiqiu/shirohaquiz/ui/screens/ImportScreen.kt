@@ -1,10 +1,5 @@
 package com.yiqiu.shirohaquiz.ui.screens
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -13,7 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,9 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -140,14 +132,12 @@ import com.yiqiu.shirohaquiz.ui.components.StatusChip
 import com.yiqiu.shirohaquiz.ui.components.shirohaNoRippleClickable
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaColors
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaDimens
-import com.yiqiu.shirohaquiz.ui.theme.ShirohaMotion
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaRadius
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaSpacing
 import com.yiqiu.shirohaquiz.BuildConfig
 import com.yiqiu.shirohaquiz.ui.components.MathText
 import com.yiqiu.shirohaquiz.ui.text.LatexSegmenter
 import com.yiqiu.shirohaquiz.ui.util.bankDisplayPath
-import androidx.compose.ui.res.painterResource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -5038,30 +5028,11 @@ private fun sampleAnswerText(): String = """
 
 @Composable
 private fun ImportStepHeroCard() {
-    val density = LocalDensity.current
-    val floatDistancePx = with(density) { ShirohaMotion.HeroFloatDistance.toPx() }
-    val heroFloat = rememberInfiniteTransition(label = "import_illustration_float")
-    val imageOffsetY by heroFloat.animateFloat(
-        initialValue = -floatDistancePx,
-        targetValue = floatDistancePx,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = ShirohaMotion.HeroFloatMillis),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "import_illustration_float_y"
-    )
-
     val heroModifier = Modifier
         .height(ShirohaDimens.HeroCardHeight)
-        .then(
-            if (QuizRepository.screenReaderAssistEnabled) {
-                Modifier.clearAndSetSemantics {
-                    contentDescription = "导入流程：第一步导入文件，第二步核对结果，第三步创建题库。当前步骤：导入文件。"
-                }
-            } else {
-                Modifier
-            }
-        )
+        .clearAndSetSemantics {
+            contentDescription = "导入流程：第一步导入文件，第二步核对结果，第三步创建题库。当前步骤：导入文件。"
+        }
 
     GlassCard(
         modifier = heroModifier,
@@ -5080,22 +5051,6 @@ private fun ImportStepHeroCard() {
                 ImportStepPill(index = "1", text = "导入文件", selected = true)
                 ImportStepPill(index = "2", text = "核对结果", selected = false)
                 ImportStepPill(index = "3", text = "创建题库", selected = false)
-            }
-            if (QuizRepository.shirohaModeEnabled) {
-                Box(
-                    modifier = Modifier.size(ShirohaDimens.HeroImageFrameSize),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.illus_import_hint_webp),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(ShirohaDimens.HeroImageFrameSize)
-                            .graphicsLayer { translationY = imageOffsetY }
-                            .alpha(ShirohaDimens.HeroImageAlpha),
-                        contentScale = ContentScale.Fit
-                    )
-                }
             }
         }
     }

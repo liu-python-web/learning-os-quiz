@@ -106,4 +106,16 @@ class MathRenderPayloadTest {
         assertFalse(layout == layout.copy(style = style.copy(colorArgb = 0xFF000000.toInt())))
         assertFalse(layout == layout.copy(widthDp = 240f))
     }
+    @Test fun noteStylesAreOptInAndCannotInjectHtmlOrReinterpretMath() {
+        val value = "**重点** *斜体* `int x;` </script><img src=x> \$x_i + y_i\$"
+        val ordinary = MathRenderLayout(LatexSegmenter.split(value), style, 320f)
+        val before = MathRenderPayload.buildScript(ordinary, 1)
+        val script = MathRenderPayload.buildScript(ordinary.copy(style = style.copy(noteMarkup = true)), 2)
+        assertFalse(before.contains("\"face\""))
+        assertTrue(before.contains("**重点**"))
+        listOf("STRONG", "ITALIC", "CODE").forEach { assertTrue(script.contains(it)) }
+        assertFalse(script.contains("<img"))
+        assertFalse(script.contains("</script>"))
+        assertTrue(script.contains("x_i + y_i"))
+    }
 }

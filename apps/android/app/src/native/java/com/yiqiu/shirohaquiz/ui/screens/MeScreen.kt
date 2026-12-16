@@ -26,7 +26,6 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.FactCheck
@@ -94,7 +93,6 @@ fun MeScreen(
     onOpenWrongBookPreference: () -> Unit,
     onOpenAiSettings: () -> Unit,
     onOpenDataManagement: () -> Unit,
-    onOpenStandardFormat: () -> Unit,
     onOpenAbout: () -> Unit
 ) {
     val context = LocalContext.current
@@ -138,7 +136,7 @@ fun MeScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(
+                if (!com.yiqiu.shirohaquiz.ui.theme.LocalInkDisplay.current) IconButton(
                     onClick = { QuizRepository.setDarkThemeEnabled(context, !QuizRepository.darkThemeEnabled) }
                 ) {
                     Icon(
@@ -199,13 +197,6 @@ fun MeScreen(
                 title = "数据管理",
                 desc = "题库导入导出、备份与清理。",
                 onClick = onOpenDataManagement
-            )
-            Spacer(Modifier.height(10.dp))
-            FeaturePlanStrip(
-                icon = Icons.Rounded.Article,
-                title = "标准导入格式",
-                desc = "查看题库、答案与解析格式。",
-                onClick = onOpenStandardFormat
             )
             Spacer(Modifier.height(10.dp))
             FeaturePlanStrip(
@@ -582,40 +573,43 @@ fun AppearancePreferenceScreen(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(12.dp))
-            ThemeChoiceRow(
-                darkThemeEnabled = QuizRepository.darkThemeEnabled,
-                onThemeChange = { enabled -> QuizRepository.setDarkThemeEnabled(context, enabled) }
-            )
-            Spacer(Modifier.height(12.dp))
+            val (ink, setInk) = rememberInkDisplayChoice()
             PreferenceSwitchRow(
-                title = "卡片动画",
-                desc = "卡片淡入上移；设备卡顿时可关闭。",
-                checked = QuizRepository.cardAnimationEnabled,
-                onCheckedChange = { enabled -> QuizRepository.setCardAnimationEnabled(context, enabled) }
+                title = "墨水屏模式",
+                desc = "黑白高对比，暂停壁纸和装饰动效。关闭时恢复此前外观。",
+                checked = ink.value == "on",
+                onCheckedChange = { setInk(if (it) "on" else "off") }
             )
-            Spacer(Modifier.height(12.dp))
-            PracticeFilterChoice(
-                name = "主题色",
-                selected = QuizRepository.themeAccent.name,
-                values = ThemeAccent.entries.map { it.name },
-                label = { ThemeAccent.valueOf(it).label },
-                onSelect = {
-                    val accent = it?.let(ThemeAccent::valueOf) ?: ThemeAccent.BRAND
-                    if (accent == ThemeAccent.CUSTOM) showAccentPicker = true
-                    else QuizRepository.setThemeAccent(context, accent)
-                },
-                allLabel = ThemeAccent.BRAND.label,
-                showAll = false
-            )
-            Spacer(Modifier.height(12.dp))
-            AppearanceExtraSettings()
-            Spacer(Modifier.height(12.dp))
-            PreferenceSwitchRow(
-                title = "手机批注入口",
-                desc = "平板默认显示批注入口；手机需要时可手动开启。",
-                checked = QuizRepository.phoneInkAnnotationsEnabled,
-                onCheckedChange = { enabled -> QuizRepository.setPhoneInkAnnotationsEnabled(context, enabled) }
-            )
+            if (ink.value != "on") {
+                Spacer(Modifier.height(12.dp))
+                ThemeChoiceRow(
+                    darkThemeEnabled = QuizRepository.darkThemeEnabled,
+                    onThemeChange = { enabled -> QuizRepository.setDarkThemeEnabled(context, enabled) }
+                )
+                Spacer(Modifier.height(12.dp))
+                PreferenceSwitchRow(
+                    title = "卡片动画",
+                    desc = "卡片淡入上移；设备卡顿时可关闭。",
+                    checked = QuizRepository.cardAnimationEnabled,
+                    onCheckedChange = { enabled -> QuizRepository.setCardAnimationEnabled(context, enabled) }
+                )
+                Spacer(Modifier.height(12.dp))
+                PracticeFilterChoice(
+                    name = "主题色",
+                    selected = QuizRepository.themeAccent.name,
+                    values = ThemeAccent.entries.map { it.name },
+                    label = { ThemeAccent.valueOf(it).label },
+                    onSelect = {
+                        val accent = it?.let(ThemeAccent::valueOf) ?: ThemeAccent.BRAND
+                        if (accent == ThemeAccent.CUSTOM) showAccentPicker = true
+                        else QuizRepository.setThemeAccent(context, accent)
+                    },
+                    allLabel = ThemeAccent.BRAND.label,
+                    showAll = false
+                )
+                Spacer(Modifier.height(12.dp))
+                AppearanceExtraSettings()
+            }
 
         }
 
@@ -643,13 +637,6 @@ fun AppearancePreferenceScreen(
                 desc = "调整练习和考试的选项大小。",
                 currentMode = QuizRepository.optionFontSizeMode,
                 onSelect = { mode -> QuizRepository.setOptionFontSizeMode(context, mode) }
-            )
-            Spacer(Modifier.height(14.dp))
-            PreferenceSwitchRow(
-                title = "紧凑选项模式",
-                desc = "减少选项背景和间距，适合长题。",
-                checked = QuizRepository.compactOptionsEnabled,
-                onCheckedChange = { enabled -> QuizRepository.setCompactOptionsEnabled(context, enabled) }
             )
         }
 
@@ -863,13 +850,6 @@ fun PracticePreferenceScreen(
                 desc = "练习和考试中左滑下一题，右滑上一题。",
                 checked = QuizRepository.swipeNavigationEnabled,
                 onCheckedChange = { enabled -> QuizRepository.setSwipeNavigationEnabled(context, enabled) }
-            )
-            Spacer(Modifier.height(12.dp))
-            PreferenceSwitchRow(
-                title = "读屏辅助优化",
-                desc = "为 TalkBack 等屏幕阅读器优化选项状态、答题结果和切题提示。",
-                checked = QuizRepository.screenReaderAssistEnabled,
-                onCheckedChange = { enabled -> QuizRepository.setScreenReaderAssistEnabled(context, enabled) }
             )
         }
 

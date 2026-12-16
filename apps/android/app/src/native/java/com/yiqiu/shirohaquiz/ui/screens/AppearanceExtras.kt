@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import com.yiqiu.shirohaquiz.R
 import com.yiqiu.shirohaquiz.ui.theme.FlowMotionMode
+import com.yiqiu.shirohaquiz.ui.theme.LocalInkDisplay
 import com.yiqiu.shirohaquiz.ui.theme.FlowTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -105,9 +106,15 @@ private const val ICON_STYLE = "navigation_icon_style"
 private const val FLOW_MOTION = "flow_motion_mode"
 
 @Composable
+internal fun rememberInkDisplayChoice() = rememberAppearanceChoice("ink_display", "off")
+
+@Composable
+internal fun rememberInkDisplayEnabled(): Boolean = rememberInkDisplayChoice().first.value == "on"
+
+@Composable
 internal fun rememberFlowMotion(): FlowMotionMode {
     val (mode, _) = rememberAppearanceChoice(FLOW_MOTION, FlowMotionMode.STANDARD.name)
-    return FlowMotionMode.stored(mode.value)
+    return if (LocalInkDisplay.current) FlowMotionMode.SIMPLE else FlowMotionMode.stored(mode.value)
 }
 
 @Composable
@@ -232,7 +239,7 @@ internal fun WallpaperHost(slot: WallpaperSlot, content: @Composable (Boolean) -
     val (opacity, _) = rememberAppearanceChoice(slot.opacityKey, slot.defaultOpacity.toString())
     val selected = wallpaperChoice(choice.value)
     val alpha = slot.opacity(opacity.value) / 100f
-    val enabled = selected != HomeWallpaper.OFF && alpha > 0f
+    val enabled = !LocalInkDisplay.current && selected != HomeWallpaper.OFF && alpha > 0f
     val base = MaterialTheme.colorScheme.background
     Box(Modifier.fillMaxSize().background(base)) {
         if (enabled) {
@@ -294,7 +301,7 @@ internal fun StyledNavigationIcon(style: IconStyle, tab: String, original: Image
     if (resource == null) {
         Icon(original, contentDescription = null)
     } else {
-        val tint = if (style == IconStyle.WARM) {
+        val tint = if (style == IconStyle.WARM && !LocalInkDisplay.current) {
             if (MaterialTheme.colorScheme.surface.luminance() > 0.4f) Color(0xFF873710) else Color(0xFFFFBC82)
         } else LocalContentColor.current
         Icon(painterResource(resource), contentDescription = null, tint = tint)

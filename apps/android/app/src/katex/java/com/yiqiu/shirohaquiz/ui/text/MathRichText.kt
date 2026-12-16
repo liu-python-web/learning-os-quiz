@@ -147,7 +147,8 @@ private fun MathWebText(
     val clampedLines = if (maxLines in 1..Int.MAX_VALUE - 1) maxLines else 0
 
     val serifProse = style.fontFamily == FontFamily.Serif
-    val renderStyle = remember(fontSizeDp, lineHeightDp, colorArgb, weightValue, alignSpec, clampedLines, serifProse) {
+    val noteMarkup = LocalNoteMarkup.current
+    val renderStyle = remember(fontSizeDp, lineHeightDp, colorArgb, weightValue, alignSpec, clampedLines, serifProse, noteMarkup) {
         MathRenderStyle(
             fontSizePx = fontSizeDp,
             lineHeightPx = lineHeightDp,
@@ -155,7 +156,8 @@ private fun MathWebText(
             fontWeight = weightValue,
             textAlign = alignSpec,
             maxLines = clampedLines,
-            serifProse = serifProse
+            serifProse = serifProse,
+            noteMarkup = noteMarkup
         )
     }
 

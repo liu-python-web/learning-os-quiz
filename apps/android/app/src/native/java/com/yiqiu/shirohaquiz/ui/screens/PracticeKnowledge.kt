@@ -7,11 +7,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import com.yiqiu.shirohaquiz.ui.theme.FlowTokens
+import com.yiqiu.shirohaquiz.ui.components.rootEntryMotion
 import androidx.compose.ui.unit.dp
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.imagesAt
-import com.yiqiu.shirohaquiz.knowledge.KnowledgeFormat
+import com.yiqiu.shirohaquiz.knowledge.KnowledgePoint
 import com.yiqiu.shirohaquiz.knowledge.KnowledgeNotebook
 import com.yiqiu.shirohaquiz.knowledge.PracticeSource
 import com.yiqiu.shirohaquiz.state.QuizBank
@@ -19,89 +23,72 @@ import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.components.MathText
 import com.yiqiu.shirohaquiz.ui.components.QuestionImagesBlock
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 
-/** Keep keystrokes local to this subtree; do not remount the explanation or edit a practice answer. */
+/** The same question ID may occur in two banks; duplicate references count only once per note. */
+internal fun practiceNoteCounts(points: List<KnowledgePoint>): Map<Pair<String, String>, Int> {
+    val counts = mutableMapOf<Pair<String, String>, Int>()
+    points.forEach { point ->
+        point.sources.asSequence().filter { it.bankId.isNotBlank() && it.questionId.isNotBlank() }
+            .map { it.bankId to it.questionId }.distinct().forEach { ref ->
+                counts[ref] = (counts[ref] ?: 0) + 1
+            }
+    }
+    return counts
+}
+
+/** Parse on IO, only once on entry and after a successful notebook write, never per question. */
 @Composable
-internal fun PracticeKnowledgeHeader(
-    expanded: Boolean, sessionKey: String, bank: QuizBank?, question: Question, onOpen: () -> Unit
+internal fun rememberPracticeNoteCounts(): Map<Pair<String, String>, Int>? {
+    val context = LocalContext.current
+    val notebook = remember(context) { KnowledgeNotebook(context) }
+    val revision by KnowledgeNotebook.revision.collectAsState()
+    var counts by remember(notebook) { mutableStateOf<Map<Pair<String, String>, Int>?>(null) }
+    LaunchedEffect(notebook, revision) {
+        counts = try {
+            withContext(Dispatchers.IO) { practiceNoteCounts(notebook.read()) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A failed read must not mislabel the question as having no notes.
+            null
+        }
+    }
+    return counts
+}
+
+@Composable
+internal fun PracticeNoteEntry(
+    counts: Map<Pair<String, String>, Int>?, bank: QuizBank?, question: Question, onOpen: () -> Unit
 ) {
-    key(sessionKey, bank?.id, question.id) {
-        PracticeKnowledgeEditor(expanded, bank, question, onOpen)
+    val linkable = !bank?.id.isNullOrBlank() && question.id.isNotBlank()
+    val count = counts?.get(bank?.id.orEmpty() to question.id) ?: 0
+    TextButton(onClick = onOpen, modifier = Modifier.heightIn(min = FlowTokens.TouchMin)) {
+        Text(when {
+            !linkable || counts == null -> "知识点"
+            count > 0 -> "已记录知识点 · $count"
+            else -> "记录知识点"
+        })
     }
 }
 
 @Composable
-private fun PracticeKnowledgeEditor(
-    expanded: Boolean,
-    bank: QuizBank?,
-    question: Question,
-    onOpen: () -> Unit
-) {
-    var editing by rememberSaveable { mutableStateOf(false) }
-    var draft by rememberSaveable { mutableStateOf("") }
-    var message by rememberSaveable { mutableStateOf("") }
-    var saving by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val notebook = remember(context) { KnowledgeNotebook(context) }
-    if (!expanded) return
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("解析", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
-        if (!editing) {
-            TextButton(onClick = {
-                onOpen()
-                message = ""
-                editing = true
-            }) { Text("记知识点") }
+internal fun PracticeNotesOverlay(bank: QuizBank?, question: Question, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    val linkable = !bank?.id.isNullOrBlank() && question.id.isNotBlank()
+    Surface(
+        modifier = Modifier.fillMaxSize().semantics { paneTitle = "本题知识点" },
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxSize().then(rootEntryMotion("practiceNotes", true))) {
+                if (!linkable) Text("未能唯一确定原题，仍可保存独立笔记。",
+                    modifier = Modifier.padding(horizontal = FlowTokens.Inset, vertical = FlowTokens.Guide))
+                KnowledgePanel(onClose = onClose, bank = bank.takeIf { linkable }, question = question.takeIf { linkable })
+            }
         }
     }
-    if (editing) {
-        val chapter = question.category.trim().ifBlank { "未分类" }
-        Text("关联本题 · ${bank?.name ?: "未关联题库"} · $chapter",
-            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-        OutlinedTextField(
-            value = draft,
-            onValueChange = { if (it.length <= 2000) { draft = it; message = "" } },
-            enabled = !saving,
-            label = { Text("我的理解") },
-            placeholder = { Text("这道题的关键是什么？下次怎么判断？") },
-            supportingText = { Text("${draft.length} / 2000") },
-            minLines = 2, maxLines = 6, modifier = Modifier.fillMaxWidth()
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically) {
-            TextButton(enabled = !saving, onClick = {
-                editing = false
-                draft = ""
-                message = ""
-            }) { Text("取消") }
-            Button(enabled = draft.isNotBlank() && !saving, onClick = {
-                val point = KnowledgeFormat.fromPractice(bank, question, draft)
-                if (!saving && point != null) {
-                    saving = true
-                    scope.launch {
-                        try {
-                            val count = withContext(Dispatchers.IO) { notebook.add(listOf(point)) }
-                            message = if (count == 1) "已保存到「我的 → 知识点」" else "本题已记录这条知识点，未重复保存"
-                            editing = false
-                            draft = ""
-                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            message = "未能确认保存，请检查本机存储或笔记条数。草稿已保留。"
-                        } finally {
-                            saving = false
-                        }
-                    }
-                }
-            }) { Text(if (saving) "保存中…" else "保存知识点") }
-        }
-    }
-    if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.primary,
-        style = MaterialTheme.typography.bodySmall)
 }
 
 /** A read-only lookup: never start a new session, move the user's checkpoint, or grade a question. */
@@ -111,7 +98,7 @@ internal fun PracticeKnowledgeReview(source: PracticeSource, note: String) {
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(source.label, style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        MathText(text = note, style = MaterialTheme.typography.bodyLarge)
+        if (note.isNotBlank()) MathText(text = note, style = MaterialTheme.typography.bodyLarge)
         TextButton(onClick = { open = !open }) { Text(if (open) "收起原题" else "查看原题与解析") }
         if (open) {
             val q = source.resolve(QuizRepository.banks)

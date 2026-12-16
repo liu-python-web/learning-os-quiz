@@ -67,7 +67,6 @@ import com.yiqiu.shirohaquiz.ui.screens.QuestionSearchScreen
 import com.yiqiu.shirohaquiz.ui.screens.PracticeScreen
 import com.yiqiu.shirohaquiz.ui.screens.RecordDetailScreen
 import com.yiqiu.shirohaquiz.ui.screens.RecordsScreen
-import com.yiqiu.shirohaquiz.ui.screens.StandardImportFormatScreen
 import com.yiqiu.shirohaquiz.ui.screens.WrongBookPreferenceScreen
 import com.yiqiu.shirohaquiz.ui.screens.WrongBookScreen
 import com.yiqiu.shirohaquiz.ui.screens.ExamSessionClock
@@ -77,6 +76,7 @@ import com.yiqiu.shirohaquiz.ui.screens.resolvePracticeQuestionCount
 internal class AppShellState : ViewModel() {
     val importDraft = ImportSourceDraft()
     val practiceUi = PracticeSessionUi()
+    var sharedNoteText by mutableStateOf<String?>(null)
 }
 
 private enum class MainTab(val title: String = "", val icon: ImageVector? = null) {
@@ -86,7 +86,7 @@ private enum class MainTab(val title: String = "", val icon: ImageVector? = null
     Me("我的", Icons.Rounded.Person),
     Practice, Import, Exam, QuestionSearch, BankDetail, BankReview, WrongBook, Favorites,
     RecordDetail, AppearancePreference, PracticePreference, PracticeQuickEdit, WrongBookPreference,
-    AiSettings, DocumentRecognition, DataManagement, CloudBackup, StandardFormat, About
+    AiSettings, DocumentRecognition, DataManagement, CloudBackup, About
 }
 
 private val rootTabs = MainTab.entries.filter { it.icon != null }
@@ -99,7 +99,7 @@ private fun MainTab.fallbackBackTarget(): MainTab? = when (this) {
     MainTab.PracticeQuickEdit -> MainTab.Practice
     MainTab.CloudBackup -> MainTab.DataManagement
     MainTab.AppearancePreference, MainTab.PracticePreference, MainTab.WrongBookPreference, MainTab.AiSettings,
-    MainTab.DocumentRecognition, MainTab.DataManagement, MainTab.StandardFormat, MainTab.About -> MainTab.Me
+    MainTab.DocumentRecognition, MainTab.DataManagement, MainTab.About -> MainTab.Me
     else -> MainTab.Home
 }
 
@@ -309,7 +309,6 @@ internal fun ShirohaAppShell(
                                 onOpenWrongBookPreference = { navigateTo(MainTab.WrongBookPreference) },
                                 onOpenAiSettings = { navigateTo(MainTab.AiSettings) },
                                 onOpenDataManagement = { navigateTo(MainTab.DataManagement) },
-                                onOpenStandardFormat = { navigateTo(MainTab.StandardFormat) },
                                 onOpenAbout = { navigateTo(MainTab.About) }
                             )
                             MainTab.Exam -> ExamScreen(
@@ -391,9 +390,6 @@ internal fun ShirohaAppShell(
                                 onOpenCloudBackup = { navigateTo(MainTab.CloudBackup) }
                             )
                             MainTab.CloudBackup -> WebDavBackupScreen(onBack = { navigateBack() })
-                            MainTab.StandardFormat -> StandardImportFormatScreen(
-                                onBack = { navigateBack() }
-                            )
                             MainTab.About -> AboutScreen(
                                 onBack = { navigateBack() }
                             )

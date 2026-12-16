@@ -87,6 +87,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.focusProperties
+import com.yiqiu.shirohaquiz.ui.theme.LocalInkDisplay
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
@@ -1024,7 +1027,26 @@ internal fun PracticeScreen(
             Modifier
         }
 
-        Column(Modifier.fillMaxSize()) {
+        val sourceBank = QuizRepository.currentPracticeSourceBank()
+        val noteBank = remember(sourceBank, question.id) {
+            sourceBank?.takeIf { b -> b.questions.singleOrNull { it.id == question.id } != null }
+        }
+        val noteCounts = rememberPracticeNoteCounts()
+        var showNotes by rememberSaveable(currentSessionKey, noteBank?.id, question.id) { mutableStateOf(false) }
+        val focusManager = LocalFocusManager.current
+        val openNotes = {
+            // Never let an already scheduled advance move the question under the editor.
+            notedQuestions.add(currentSessionKey)
+            focusManager.clearFocus(force = true)
+            showNotes = true
+        }
+        // Keep the exact same question subtree mounted under the same-window detail surface:
+        // its scroll position, KaTeX WebView, pending answers and ink never leave composition.
+        Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().then(
+            if (showNotes) Modifier.clearAndSetSemantics {}.focusProperties { canFocus = false }
+            else Modifier
+        )) {
             StudySessionHeader(
                 title = if (isReciteMode) "背题" else "练习",
                 detail = if (isBatchPractice) "第 $batchGroupNumber 组 · ${QuizRepository.practiceIndex - batchGroupStart + 1} / $batchGroupTotal 题"
@@ -1140,14 +1162,10 @@ internal fun PracticeScreen(
             }
             MathText(
                 text = question.question,
-                modifier = (if (QuizRepository.screenReaderAssistEnabled) {
-                    Modifier.semantics {
-                        liveRegion = LiveRegionMode.Polite
-                        contentDescription = "$questionProgressText，${typeLabel(question.type)}。$questionText"
-                    }
-                } else {
-                    Modifier
-                }).questionInkLayer(questionInk, "stem"),
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = "$questionProgressText，${typeLabel(question.type)}。$questionText"
+                }.questionInkLayer(questionInk, "stem"),
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = stemSize,
                     lineHeight = stemLeading
@@ -1212,7 +1230,7 @@ internal fun PracticeScreen(
                         )
                         }
                         QuestionImagesBlock(question.imagesAt("option:${option.originalKey}"))
-                        Spacer(Modifier.height(if (QuizRepository.compactOptionsEnabled) 8.dp else 10.dp))
+                        Spacer(Modifier.height(10.dp))
                     }
                 }
 
@@ -1309,6 +1327,10 @@ internal fun PracticeScreen(
                 )
             }
 
+            if (!isReciteMode && effectiveResult == null) {
+                // Show only the count until the learner explicitly asks to see a note.
+                PracticeNoteEntry(noteCounts, noteBank, question, openNotes)
+            }
             if (isReciteMode || effectiveResult != null) {
                 val temporaryAiAnswerText = currentTemporaryAiDisplayAnswer.takeIf { it.isNotBlank() }
                 val answerText = temporaryAiAnswerText ?: when (question.type) {
@@ -1372,17 +1394,13 @@ internal fun PracticeScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 var analysisExpanded by rememberSaveable(currentSessionKey) { mutableStateOf(true) }
-                TextButton(
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    onClick = { analysisExpanded = !analysisExpanded }
-                ) { Text(if (analysisExpanded) "收起解析" else "展开解析") }
-                PracticeKnowledgeHeader(
-                    expanded = analysisExpanded,
-                    sessionKey = currentSessionKey,
-                    bank = QuizRepository.currentPracticeSourceBank(),
-                    question = question,
-                    onOpen = { notedQuestions.add(currentSessionKey) }
-                )
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        onClick = { analysisExpanded = !analysisExpanded }
+                    ) { Text(if (analysisExpanded) "收起解析" else "展开解析") }
+                    PracticeNoteEntry(noteCounts, noteBank, question, openNotes)
+                }
                 if (analysisExpanded) {
                     Spacer(Modifier.height(4.dp))
                     MathText(
@@ -1612,6 +1630,13 @@ internal fun PracticeScreen(
                     StudySessionArrow(previous = false, enabled = nextEnabled, label = nextLabel, onClick = goNext)
                 }
             }
+        }
+        if (showNotes) {
+            PracticeNotesOverlay(noteBank, question) {
+                focusManager.clearFocus(force = true)
+                showNotes = false
+            }
+        }
         }
 }
 
@@ -2580,7 +2605,7 @@ private fun SubjectiveSubmittedCapsule(label: String = "已提交作答") {
     Surface(
         modifier = Modifier.clearAndSetSemantics {
             contentDescription = label
-            if (QuizRepository.screenReaderAssistEnabled) liveRegion = LiveRegionMode.Polite
+            liveRegion = LiveRegionMode.Polite
         },
         shape = RoundedCornerShape(ShirohaRadius.Pill),
         color = ShirohaColors.BrandPrimarySoft.copy(alpha = if (ShirohaColors.isDarkMode) 0.82f else 0.72f),
@@ -2618,7 +2643,7 @@ private fun AnswerResultCapsule(correct: Boolean, selfAssessed: Boolean = false)
     Surface(
         modifier = Modifier.clearAndSetSemantics {
             contentDescription = text
-            if (QuizRepository.screenReaderAssistEnabled) liveRegion = LiveRegionMode.Polite
+            liveRegion = LiveRegionMode.Polite
         },
         shape = RoundedCornerShape(ShirohaRadius.Pill),
         color = background.copy(alpha = if (ShirohaColors.isDarkMode) 0.9f else 0.76f),
@@ -2785,18 +2810,20 @@ private fun Modifier.questionSwipeNavigation(
     onSwipeRight: () -> Unit
 ): Modifier {
     val thresholdPx = with(LocalDensity.current) { 62.dp.toPx() }
-    val maxOffsetPx = with(LocalDensity.current) { 34.dp.toPx() }
+    val maxOffsetPx = if (LocalInkDisplay.current) 0f else with(LocalDensity.current) { 34.dp.toPx() }
     val swipeOffset = remember { Animatable(0f) }
     val swipeScope = rememberCoroutineScope()
     var dragAmount by remember { mutableStateOf(0f) }
     val dragState = rememberDraggableState { dragDelta ->
         dragAmount += dragDelta
-        val visualOffset = (dragAmount * 0.42f).coerceIn(-maxOffsetPx, maxOffsetPx)
-        swipeScope.launch { swipeOffset.snapTo(visualOffset) }
+        if (maxOffsetPx > 0f) {
+            val visualOffset = (dragAmount * 0.42f).coerceIn(-maxOffsetPx, maxOffsetPx)
+            swipeScope.launch { swipeOffset.snapTo(visualOffset) }
+        }
     }
 
     fun resetSwipeOffset() {
-        swipeScope.launch { swipeOffset.animateTo(0f, animationSpec = tween(durationMillis = 140)) }
+        if (maxOffsetPx > 0f) swipeScope.launch { swipeOffset.animateTo(0f, animationSpec = tween(durationMillis = 140)) }
     }
 
     val offsetFraction = if (maxOffsetPx > 0f) {
@@ -2807,7 +2834,7 @@ private fun Modifier.questionSwipeNavigation(
 
     return this
         .graphicsLayer {
-            translationX = swipeOffset.value
+            translationX = if (maxOffsetPx > 0f) swipeOffset.value else 0f
             alpha = 1f - offsetFraction * 0.05f
         }
         .draggable(
@@ -2815,7 +2842,7 @@ private fun Modifier.questionSwipeNavigation(
             orientation = Orientation.Horizontal,
             onDragStarted = {
                 dragAmount = 0f
-                swipeScope.launch { swipeOffset.stop() }
+                if (maxOffsetPx > 0f) swipeScope.launch { swipeOffset.stop() }
             },
             onDragStopped = {
                 when {
@@ -3038,6 +3065,11 @@ private fun PracticeAnswerSheetNumberChip(
         if (entry.current) append("当前题，")
         append(stateLabel)
     }
+    val inkMark = if (!LocalInkDisplay.current) "" else when (entry.status) {
+        PracticeAnswerSheetStatus.CORRECT -> "✓"
+        PracticeAnswerSheetStatus.INCORRECT -> "×"
+        else -> ""
+    }
     Surface(
         modifier = modifier
             .height(38.dp)
@@ -3050,7 +3082,7 @@ private fun PracticeAnswerSheetNumberChip(
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
-                text = entry.number.toString(),
+                text = "${entry.number}$inkMark",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = textColor,
@@ -3295,7 +3327,7 @@ private fun MissingAnswerAiReferenceCard(state: MissingAnswerAiReferenceState) {
             .fillMaxWidth()
             .clearAndSetSemantics {
                 contentDescription = listOf(title, state.displayAnswer, state.message).filter { it.isNotBlank() }.joinToString("。")
-                if (QuizRepository.screenReaderAssistEnabled) liveRegion = LiveRegionMode.Polite
+                liveRegion = LiveRegionMode.Polite
             },
         shape = RoundedCornerShape(16.dp),
         color = if (isWarning) ShirohaColors.StateDangerSoft.copy(alpha = 0.45f) else ShirohaColors.BrandPrimarySoft.copy(alpha = 0.5f),

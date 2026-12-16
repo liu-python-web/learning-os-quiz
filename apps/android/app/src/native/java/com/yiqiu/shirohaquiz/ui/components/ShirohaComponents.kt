@@ -67,6 +67,8 @@ import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.screens.LocalWallpaperSlot
 import com.yiqiu.shirohaquiz.ui.screens.WallpaperSlot
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaColors
+import com.yiqiu.shirohaquiz.ui.theme.FlowTokens
+import com.yiqiu.shirohaquiz.ui.theme.LocalInkDisplay
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaDimens
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaMotion
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaRadius
@@ -97,7 +99,7 @@ fun ShirohaDangerConfirmDialog(
 
 @Composable
 private fun Modifier.cardRiseMotion(enabled: Boolean): Modifier {
-    if (!enabled) return this
+    if (!enabled || LocalInkDisplay.current) return this
 
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
@@ -221,6 +223,7 @@ fun ActionPillButton(
     textMaxLines: Int = 1,
     onClick: () -> Unit = {}
 ) {
+    val ink = LocalInkDisplay.current
     val shape = RoundedCornerShape(ShirohaRadius.Pill)
     val interactionSource = remember { MutableInteractionSource() }
 
@@ -236,7 +239,11 @@ fun ActionPillButton(
                 onClick = onClick
             ),
         shape = shape,
-        color = if (primary) MaterialTheme.colorScheme.primary else ShirohaColors.CardWhite86,
+        color = when {
+            !primary -> ShirohaColors.CardWhite86
+            ink -> ShirohaColors.BrandPrimarySoft
+            else -> MaterialTheme.colorScheme.primary
+        },
         border = BorderStroke(
             ShirohaDimens.Hairline,
             if (primary) MaterialTheme.colorScheme.primary else ShirohaColors.LineStrong
@@ -252,12 +259,12 @@ fun ActionPillButton(
                 imageVector = icon,
                 contentDescription = null,
                 modifier = Modifier.size(ShirohaDimens.ActionButtonIconSize),
-                tint = if (primary) ShirohaColors.TextOnBrand else MaterialTheme.colorScheme.primary
+                tint = if (primary && !ink) ShirohaColors.TextOnBrand else MaterialTheme.colorScheme.primary
             )
             Spacer(Modifier.width(if (fillWidthContent) ShirohaDimens.ActionButtonEqualIconTextGap else ShirohaDimens.ActionButtonIconTextGap))
             Text(
                 text = text,
-                color = if (primary) ShirohaColors.TextOnBrand else MaterialTheme.colorScheme.onSurface,
+                color = if (primary && !ink) ShirohaColors.TextOnBrand else MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.SemiBold,
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = textMaxLines.coerceAtLeast(1),
@@ -358,21 +365,22 @@ fun QuizOptionCard(
     text: String,
     selected: Boolean,
     resultStyle: QuizOptionResultStyle = QuizOptionResultStyle.Neutral,
-    compact: Boolean = QuizRepository.compactOptionsEnabled,
     onClick: () -> Unit = {}
 ) {
-    val shape = RoundedCornerShape(ShirohaRadius.Lg)
+    val ink = LocalInkDisplay.current
+    val shape = RoundedCornerShape(FlowTokens.Entry)
     val interactionSource = remember { MutableInteractionSource() }
     val isCorrect = resultStyle == QuizOptionResultStyle.Correct
     val isWrong = resultStyle == QuizOptionResultStyle.Wrong
+    val resultOpacity = if (ink) 1f else if (ShirohaColors.isDarkMode) 0.9f else 0.72f
     val containerColor = when (resultStyle) {
-        QuizOptionResultStyle.Correct -> ShirohaColors.StateSuccessSoft.copy(alpha = if (ShirohaColors.isDarkMode) 0.9f else 0.72f)
-        QuizOptionResultStyle.Wrong -> ShirohaColors.StateDangerSoft.copy(alpha = if (ShirohaColors.isDarkMode) 0.9f else 0.72f)
+        QuizOptionResultStyle.Correct -> ShirohaColors.StateSuccessSoft.copy(alpha = resultOpacity)
+        QuizOptionResultStyle.Wrong -> ShirohaColors.StateDangerSoft.copy(alpha = resultOpacity)
         QuizOptionResultStyle.Neutral -> if (selected) ShirohaColors.BrandPrimarySoft else ShirohaColors.CardWhite84
     }
     val borderColor = when (resultStyle) {
-        QuizOptionResultStyle.Correct -> ShirohaColors.StateSuccess.copy(alpha = 0.45f)
-        QuizOptionResultStyle.Wrong -> ShirohaColors.StateDanger.copy(alpha = 0.45f)
+        QuizOptionResultStyle.Correct -> ShirohaColors.StateSuccess.copy(alpha = if (ink) 1f else 0.45f)
+        QuizOptionResultStyle.Wrong -> ShirohaColors.StateDanger.copy(alpha = if (ink) 1f else 0.45f)
         QuizOptionResultStyle.Neutral -> if (selected) ShirohaColors.LineSelected else ShirohaColors.LineSoft
     }
     val labelColor = when (resultStyle) {
@@ -394,52 +402,6 @@ fun QuizOptionCard(
         else -> "未选中"
     }
 
-    if (compact) {
-        val compactContentColor = when {
-            isCorrect -> ShirohaColors.StateSuccess
-            isWrong -> ShirohaColors.StateDanger
-            selected -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.onSurface
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .semantics { stateDescription = accessibilityState }
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = onClick
-                )
-                .padding(horizontal = 4.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Text(
-                text = "$label.",
-                color = compactContentColor,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = optionFontSize,
-                    lineHeight = optionLineHeight
-                )
-            )
-            Spacer(Modifier.width(8.dp))
-            MathText(
-                text = text,
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = optionFontSize,
-                    lineHeight = optionLineHeight
-                ),
-                fontWeight = if (selected || resultStyle != QuizOptionResultStyle.Neutral) FontWeight.SemiBold else FontWeight.Normal,
-                color = compactContentColor
-            )
-        }
-        return
-    }
-
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -453,7 +415,10 @@ fun QuizOptionCard(
             ),
         shape = shape,
         color = containerColor,
-        border = BorderStroke(ShirohaDimens.Hairline, borderColor)
+        border = BorderStroke(
+            if (ink && (selected || isCorrect || isWrong)) 2.dp else ShirohaDimens.Hairline,
+            borderColor
+        )
     ) {
         Row(
             modifier = Modifier
@@ -482,7 +447,14 @@ fun QuizOptionCard(
                 fontWeight = if (selected || resultStyle != QuizOptionResultStyle.Neutral) FontWeight.SemiBold else FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            if (selected && resultStyle == QuizOptionResultStyle.Neutral) {
+            if (ink && (isCorrect || isWrong)) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (isCorrect) "✓ 正确" else "× 错误",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            } else if (selected && resultStyle == QuizOptionResultStyle.Neutral) {
                 Spacer(Modifier.width(8.dp))
                 StatusChip("已选", selected = true)
             }
@@ -557,7 +529,7 @@ fun IllustrationHeroCard(
     imageSize: Dp = ShirohaDimens.HeroImageSize,
     content: @Composable ColumnScope.() -> Unit = {}
 ) {
-    val showIllustration = QuizRepository.shirohaModeEnabled
+    val showIllustration = QuizRepository.shirohaModeEnabled && !LocalInkDisplay.current
 
     GlassCard(modifier = modifier) {
         Row(
@@ -646,7 +618,7 @@ fun EmptyStateIllustration(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Md)
         ) {
-            if (QuizRepository.shirohaModeEnabled) {
+            if (QuizRepository.shirohaModeEnabled && !LocalInkDisplay.current) {
                 Image(
                     painter = painterResource(imageRes),
                     contentDescription = null,
@@ -676,24 +648,23 @@ fun LoadingIllustration(
     text: String,
     @DrawableRes imageRes: Int = R.drawable.illus_loading_state_webp
 ) {
-    val transition = rememberInfiniteTransition(label = "loading_illus")
-    val scale = transition.animateFloat(
-        initialValue = ShirohaMotion.LoadingScaleMin,
-        targetValue = ShirohaMotion.LoadingScaleMax,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = ShirohaMotion.LoadingScaleMillis),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "loading_scale"
-    )
-
     GlassCard {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Md)
         ) {
-            if (QuizRepository.shirohaModeEnabled) {
+            if (QuizRepository.shirohaModeEnabled && !LocalInkDisplay.current) {
+                val transition = rememberInfiniteTransition(label = "loading_illus")
+                val scale = transition.animateFloat(
+                    initialValue = ShirohaMotion.LoadingScaleMin,
+                    targetValue = ShirohaMotion.LoadingScaleMax,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = ShirohaMotion.LoadingScaleMillis),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "loading_scale"
+                )
                 Image(
                     painter = painterResource(imageRes),
                     contentDescription = null,

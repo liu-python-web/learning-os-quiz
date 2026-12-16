@@ -10,7 +10,8 @@ internal data class MathRenderStyle(
     val fontWeight: Int,
     val textAlign: String,
     val maxLines: Int = 0,
-    val serifProse: Boolean = false
+    val serifProse: Boolean = false,
+    val noteMarkup: Boolean = false
 )
 
 internal data class MathRenderLayout(
@@ -55,9 +56,14 @@ internal object MathRenderPayload {
             if (index > 0) builder.append(',')
             when (segment) {
                 is LatexSegment.PlainText -> {
-                    builder.append("{\"k\":\"t\",\"v\":\"")
-                    builder.append(escapeJson(segment.text))
-                    builder.append("\"}")
+                    val runs = if (style.noteMarkup) noteRuns(segment.text) else listOf(NoteRun(segment.text))
+                    runs.forEachIndexed { i, run ->
+                        if (i > 0) builder.append(',')
+                        builder.append("{\"k\":\"t\",\"v\":\"")
+                        builder.append(escapeJson(run.text)).append('"')
+                        if (run.face != NoteFace.NORMAL) builder.append(",\"face\":\"").append(run.face.name).append('"')
+                        builder.append('}')
+                    }
                 }
 
                 is LatexSegment.Math -> {

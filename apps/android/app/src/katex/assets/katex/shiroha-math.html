@@ -110,6 +110,10 @@
       if (seg.k === "t") {
         var textNode = document.createElement("span");
         textNode.className = "txt";
+        // Closed style vocabulary only. No URLs, DOM attributes or HTML from imported notes.
+        if (seg.face === "STRONG") textNode.style.fontWeight = "700";
+        if (seg.face === "ITALIC") textNode.style.fontStyle = "italic";
+        if (seg.face === "CODE") textNode.style.fontFamily = "monospace";
         // textContent 赋值：题库内容绝不会被当作 HTML 执行
         textNode.textContent = seg.v == null ? "" : String(seg.v);
         root.appendChild(textNode);
