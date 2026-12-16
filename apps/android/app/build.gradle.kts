@@ -142,10 +142,10 @@ android {
 
 androidComponents {
     onVariants(selector().withFlavor("variant" to "native").withBuildType("debug")) { variant ->
-        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug.features.rounded")
+        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug.features.motion")
         variant.outputs.forEach {
-            it.versionName.set("$nativeVersionName-rounded-options-preview")
-            it.versionCode.set(14)
+            it.versionName.set("$nativeVersionName-motion-preview")
+            it.versionCode.set(15)
         }
     }
 

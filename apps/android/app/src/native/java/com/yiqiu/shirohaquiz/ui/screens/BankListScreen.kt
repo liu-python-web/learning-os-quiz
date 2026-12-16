@@ -2,6 +2,7 @@ package com.yiqiu.shirohaquiz.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -49,6 +49,8 @@ import com.yiqiu.shirohaquiz.state.DEFAULT_BANK_GROUP_NAME
 import com.yiqiu.shirohaquiz.state.QuizBank
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.components.ShirohaDangerConfirmDialog
+import com.yiqiu.shirohaquiz.ui.components.disclosureMotion
+import com.yiqiu.shirohaquiz.ui.components.pressFeedback
 import com.yiqiu.shirohaquiz.ui.util.bankDisplayPath
 
 @Composable
@@ -191,7 +193,7 @@ fun BankListScreen(
                     }.padding(horizontal = 8.dp).semantics { stateDescription = if (expanded) "已展开" else "已收起" },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight, contentDescription = null)
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = disclosureMotion(expanded))
                         Text(name, Modifier.padding(start = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                     }
                     TextButton(enabled = !currentScope, modifier = Modifier.heightIn(min = 48.dp), onClick = {
@@ -235,6 +237,7 @@ private fun BankRow(
     onDelete: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val interactions = remember { MutableInteractionSource() }
     ListItem(
         headlineContent = { Text(bank.name) },
         supportingContent = {
@@ -263,6 +266,8 @@ private fun BankRow(
         },
         colors = ListItemDefaults.colors(containerColor = wallpaperRowColor()),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clip(LearningBankOptionShape).clickable(onClick = onOpen)
+            .clip(LearningBankOptionShape).clickable(interactionSource = interactions,
+                indication = androidx.compose.foundation.LocalIndication.current, onClick = onOpen)
+            .then(pressFeedback(interactions))
     )
 }

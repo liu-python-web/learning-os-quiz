@@ -1,6 +1,7 @@
 package com.yiqiu.shirohaquiz.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -40,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.yiqiu.shirohaquiz.BuildConfig
 import com.yiqiu.shirohaquiz.state.QuizRepository
+import com.yiqiu.shirohaquiz.ui.components.pressFeedback
 
 @Composable
 fun HomeScreen(
@@ -154,7 +157,9 @@ internal val LearningBankOptionShape = RoundedCornerShape(16.dp)
 
 @Composable
 private fun HomePrimary(text: String, onClick: () -> Unit) {
-    Button(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+    val interactions = remember { MutableInteractionSource() }
+    Button(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).then(pressFeedback(interactions)),
+        interactionSource = interactions,
         shape = LearningBankOptionShape,
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) { Text(text) }
 }
@@ -162,6 +167,7 @@ private fun HomePrimary(text: String, onClick: () -> Unit) {
 @Composable
 private fun HomeLink(title: String, subtitle: String?, icon: ImageVector, onClick: () -> Unit) {
     val supporting: (@Composable () -> Unit)? = if (subtitle.isNullOrBlank()) null else ({ Text(subtitle) })
+    val interactions = remember { MutableInteractionSource() }
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = supporting,
@@ -169,6 +175,8 @@ private fun HomeLink(title: String, subtitle: String?, icon: ImageVector, onClic
         trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
         colors = ListItemDefaults.colors(containerColor = wallpaperRowColor()),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clip(LearningBankOptionShape).clickable(onClick = onClick)
+            .clip(LearningBankOptionShape).clickable(interactionSource = interactions,
+                indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
+            .then(pressFeedback(interactions))
     )
 }

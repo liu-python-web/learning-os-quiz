@@ -36,6 +36,7 @@ import com.yiqiu.shirohaquiz.document.DocumentRecognitionManager
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.components.DocumentTaskCapsule
+import com.yiqiu.shirohaquiz.ui.components.rootEntryMotion
 import com.yiqiu.shirohaquiz.ui.components.WebDavTaskCapsule
 import com.yiqiu.shirohaquiz.ui.screens.AboutScreen
 import com.yiqiu.shirohaquiz.ui.screens.AiSettingsScreen
@@ -136,10 +137,12 @@ internal fun ShirohaAppShell(
     var detailRecordId by rememberSaveable { mutableStateOf<String?>(null) }
     var routeBackStack by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val stateHolder = rememberSaveableStateHolder()
+    var animatedTab by remember { mutableStateOf<MainTab?>(null) }
 
     fun currentRoute() = AppRouteSnapshot(currentTab, detailBankId, detailRecordId)
 
     fun show(route: AppRouteSnapshot) {
+        animatedTab = route.tab.takeIf { it in rootTabs && currentTab != it }
         currentTab = route.tab
         detailBankId = route.bankId
         detailRecordId = route.recordId
@@ -240,7 +243,7 @@ internal fun ShirohaAppShell(
             }
         }) { innerPadding ->
             Row(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding).imePadding()) {
-                Box(Modifier.weight(1f).fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxSize().then(rootEntryMotion(currentTab.name, animatedTab == currentTab))) {
                     val route = currentRoute()
                     val stateKey = if (route.tab == MainTab.Practice || route.tab == MainTab.PracticeQuickEdit) {
                         route.encode() + ":" + QuizRepository.practiceOptionShuffleSeed
