@@ -1,5 +1,6 @@
 package com.yiqiu.shirohaquiz.ui.screens
 
+import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
@@ -115,6 +116,29 @@ class PracticeKnowledgeScreenTest {
         waitFor("记录知识点")
         assertEquals(extra, store.read().single().source)
         assertEquals(draft, QuizRepository.selectedAnswer.toList())
+    }
+
+    @Test fun copyReferenceAfterSubmissionPreservesFormulaForKnowledgeNote() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        QuizRepository.resetForTesting()
+        QuizRepository.init(context)
+        val expected = "先代入：\\(x = \\frac{1}{2}\\)\n\n再核对单位。"
+        val q = Question(id = "formula", type = QuestionType.SHORT, question = "请写出计算过程。", answer = listOf(expected))
+        QuizRepository.saveReviewedBank(context, "工程化学", "课程", null, listOf(q))
+        assertTrue(QuizRepository.startPracticeSession(1, setOf(QuestionType.SHORT), randomize = false))
+        ui.setContent { PracticeScreen() }
+        waitFor("记录知识点")
+        ui.onNodeWithText("复制参考答案").assertDoesNotExist()
+        ui.runOnIdle {
+            QuizRepository.updatePracticeTextAnswer("我的计算过程")
+            assertNotNull(QuizRepository.submitPracticeQuestion())
+        }
+
+        click("复制参考答案")
+        ui.runOnIdle {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            assertEquals(expected, clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
+        }
     }
 
     private fun click(label: String) {

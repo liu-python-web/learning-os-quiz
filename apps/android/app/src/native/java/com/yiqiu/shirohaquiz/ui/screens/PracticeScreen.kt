@@ -2,6 +2,8 @@ package com.yiqiu.shirohaquiz.ui.screens
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Button
 import androidx.compose.runtime.DisposableEffect
@@ -86,6 +88,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.focusProperties
@@ -98,6 +101,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -1368,6 +1372,24 @@ internal fun PracticeScreen(
                 }
                 NoticeCard("$answerLabel：\n$answerText", warning = false, renderMath = true)
                 QuestionImagesBlock(question.imagesAt("answer"))
+                if (hasLocalReferenceAnswer && temporaryAiAnswerText == null &&
+                    answerText.isNotBlank() && answerText != "未识别答案" && answerText != "AI 临时参考答案"
+                ) {
+                    val clipboard = LocalClipboardManager.current
+                    // The cloze result card also includes the learner's answers; copy only the reference.
+                    val reference = if (question.type == QuestionType.CLOZE) {
+                        ClozeSupport.answerSummary(question)
+                    } else answerText
+                    TextButton(
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        onClick = {
+                            clipboard.setText(AnnotatedString(reference))
+                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                Toast.makeText(context, "已复制参考答案", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    ) { Text("复制参考答案") }
+                }
                 if (!isReciteMode && question.type == QuestionType.SHORT &&
                     savedResult?.userAnswer?.any { it.isNotBlank() } == true
                 ) {

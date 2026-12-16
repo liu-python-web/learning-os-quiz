@@ -36,7 +36,8 @@ class NoteMarkdownTest {
         val text = blocks.filterIsInstance<MarkdownBlock.Paragraph>().single().text
         val math = LatexSegmenter.split(text).filterIsInstance<LatexSegment.Math>()
         assertEquals(listOf(false, true), math.map { it.display })
-        assertEquals("\\frac{a}{b}", math.last().latex)
+        assertEquals("\\frac{a}{b}", math.last().latex.trim())
+        assertTrue(math.last().latex.startsWith("\n") && math.last().latex.endsWith("\n"))
         assertEquals("检查单位", blocks.filterIsInstance<MarkdownBlock.Quote>().single().text)
         assertEquals(2, blocks.filterIsInstance<MarkdownBlock.ListItem>().size)
         assertTrue(blocks.contains(MarkdownBlock.Divider))
