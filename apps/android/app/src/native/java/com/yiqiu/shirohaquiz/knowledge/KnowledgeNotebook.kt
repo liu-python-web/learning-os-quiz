@@ -267,6 +267,11 @@ class KnowledgeNotebook(context: Context) {
         prefs.getString("points", null)?.let(KnowledgeFormat::decode).orEmpty()
     }
 
+    /** The revision and rows are captured under the same lock, including during writes. */
+    fun readSnapshot(): Pair<Long, List<KnowledgePoint>> = synchronized(Lock) {
+        changes.value to read()
+    }
+
     private fun write(points: List<KnowledgePoint>) {
         require(points.size <= KnowledgeFormat.MaxPoints)
         val previous = prefs.getString("points", null)

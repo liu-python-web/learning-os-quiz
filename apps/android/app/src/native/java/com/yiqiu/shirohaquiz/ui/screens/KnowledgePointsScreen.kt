@@ -52,6 +52,7 @@ internal fun KnowledgePanel(
     var selected by remember { mutableStateOf<KnowledgePoint?>(null) }
     var ai by remember { mutableStateOf(sharedText != null) }
     var points by remember { mutableStateOf<List<KnowledgePoint>?>(null) }
+    var loadedRevision by remember { mutableStateOf(-1L) }
     var pending by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var term by remember { mutableStateOf("") }
@@ -59,14 +60,24 @@ internal fun KnowledgePanel(
     var confirming by remember { mutableStateOf(false) }
     val banks = QuizRepository.banks.toList()
 
+    fun publish(snapshot: Pair<Long, List<KnowledgePoint>>) {
+        if (snapshot.first >= loadedRevision) {
+            loadedRevision = snapshot.first
+            points = snapshot.second.asReversed()
+        }
+    }
     LaunchedEffect(store, revision) {
+        if (points != null && loadedRevision >= revision) return@LaunchedEffect
+        val requestedRevision = revision
         try {
-            points = withContext(Dispatchers.IO) { store.read().asReversed() }
+            publish(withContext(Dispatchers.IO) { store.readSnapshot() })
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            points = null
-            message = "本机笔记读取失败，已停止修改，原数据仍保留。"
+            if (loadedRevision < requestedRevision) {
+                points = null
+                message = "本机笔记读取失败，已停止修改，原数据仍保留。"
+            }
         }
     }
     fun list(feedback: String = "") {
@@ -94,7 +105,10 @@ internal fun KnowledgePanel(
         message = ""
         scope.launch {
             try {
-                val result = withContext(Dispatchers.IO) { action() }
+                val (result, snapshot) = withContext(Dispatchers.IO) { action() to store.readSnapshot() }
+                // Publish committed rows before an action returns to the list. A rapid
+                // reopen must not use the previous note held by a pending reload.
+                publish(snapshot)
                 done(result)
             } catch (e: CancellationException) {
                 throw e

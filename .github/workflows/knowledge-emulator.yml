@@ -43,8 +43,21 @@ jobs:
         run: |
           set -euo pipefail
           git worktree add --detach "$RUNNER_TEMP/flow-baseline" "$FLOW_BASELINE"
-          (cd "$RUNNER_TEMP/flow-baseline/apps/android"; bash gradlew --console=plain :app:assembleNativeDebug)
-          (cd apps/android; bash gradlew --console=plain :app:assembleNativeDebug)
+          compile() (
+            cd "$1"
+            local_log="$(mktemp)"
+            if bash gradlew --console=plain :app:assembleNativeDebug 2>&1 | tee "$local_log"; then
+              exit 0
+            fi
+            if ! grep -qE 'status code 429|Too Many Requests' "$local_log"; then
+              exit 1
+            fi
+            echo "Maven is rate-limiting this runner; backing off once."
+            sleep 45
+            bash gradlew --console=plain :app:assembleNativeDebug
+          )
+          compile "$RUNNER_TEMP/flow-baseline/apps/android"
+          compile apps/android
           mkdir -p knowledge-evidence
           git rev-parse HEAD > knowledge-evidence/candidate.sha
           printf '%s\n' "$FLOW_BASELINE" > knowledge-evidence/baseline.sha
