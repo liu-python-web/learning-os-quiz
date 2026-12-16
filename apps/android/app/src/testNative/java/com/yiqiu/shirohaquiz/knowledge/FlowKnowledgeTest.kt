@@ -84,6 +84,19 @@ class FlowKnowledgeTest {
         assertEquals(saved, book.read().single())
     }
 
+    @Test fun duplicateOpeningHeadingIsHiddenOnlyInReadingView() {
+        val body = "# 极限笔记\r\n\r\n**正文**\n\n# 后文标题"
+        val saved = book.save(null, KnowledgeFormat.draft(null, null, body, true)
+            .copy(subject = "数学", chapter = "极限"))
+        assertEquals("**正文**\n\n# 后文标题", KnowledgeFormat.readingBody(saved.title, saved.note))
+        assertEquals(body, KnowledgeFormat.readingBody("其他标题", body))
+        assertEquals(body, book.read().single().note)
+        assertEquals(body, KnowledgeFormat.decode(KnowledgeFormat.encode(listOf(saved))).single().note)
+        assertEquals("", KnowledgeFormat.readingBody("同名", "# 同名"))
+        val code = "```\n# 同名\n```"
+        assertEquals(code, KnowledgeFormat.readingBody("同名", code))
+    }
+
     @Test fun rejectsOversizeAndUnknownSchemaWithoutDestroyingExistingNotes() {
         val first = book.save(null, KnowledgeFormat.draft(bank, a, "保留", true))
         assertTrue(runCatching { book.save(first, first.copy(note = "a".repeat(KnowledgeFormat.MaxNote + 1))) }.isFailure)

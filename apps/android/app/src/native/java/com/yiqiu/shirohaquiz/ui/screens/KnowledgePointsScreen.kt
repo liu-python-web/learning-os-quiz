@@ -312,7 +312,8 @@ private fun NoteDetails(
                 Text(if (s.identity == current?.identity) "解除与本题的关联" else "解除与此题的关联")
             }
         }
-        if (point.note.isNotBlank()) noteMarkdown(point.note)
+        val visibleBody = KnowledgeFormat.readingBody(point.title, point.note)
+        if (visibleBody.isNotBlank()) noteMarkdown(visibleBody)
         item {
             HorizontalDivider()
             if (confirming) {

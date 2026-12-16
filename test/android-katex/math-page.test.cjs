@@ -31,6 +31,7 @@ function page() {
     class Element {
         style = {};
         children = [];
+        classList = { toggle() {} };
         set textContent(value) {
             this.text = value;
             this.children = [];
@@ -125,4 +126,22 @@ test("a clipped preview does not expose an unreachable horizontal scroll region"
         gen: 4, widthDp: 180, style: { maxLines: 2 }, segments: [{ k: "m", v: "x" }],
     }), true);
     assert.deepEqual(reports[0], [4, 60, 0, 300]);
+});
+
+test("unclamped notes reserve height for display math below the line box", () => {
+    const { window, root, reports, render } = page();
+    root.scrollHeight = 42;
+    root.getBoundingClientRect = () => ({ height: 34.5 });
+    const request = {
+        gen: 5, widthDp: 320, style: { noteMarkup: true, fontSizePx: 20 },
+        segments: [{ k: "m", d: 1, v: String.raw`\lim_{x\to0}\frac{\sin{x}}{x}=1` }],
+    };
+    assert.equal(window.ShirohaRender(request), true);
+    assert.equal(root.style.display, "flow-root");
+    assert.deepEqual(reports.at(-1), [5, 48, 0, 320]);
+    assert.equal(window.ShirohaRender({ ...request, gen: 6, style: { ...request.style, maxLines: 2 } }), true);
+    assert.deepEqual(reports.at(-1), [6, 35, 0, 320]);
+    assert.equal(render(7, 320), true);
+    assert.equal(root.style.display, "block");
+    assert.deepEqual(reports.at(-1), [7, 35, 0, 320]);
 });

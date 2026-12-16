@@ -60,10 +60,15 @@
     return (typeof ShirohaMath !== "undefined" && ShirohaMath) ? ShirohaMath : null;
   }
 
-  function report(gen, widthDp, clamped) {
+  function report(gen, widthDp, clamped, noteExtraHeight) {
     if (gen !== currentGen) return;
     var rect = root.getBoundingClientRect();
     var height = Math.ceil(rect.height);
+    if (noteExtraHeight > 0) {
+      // The last display formula has a descender outside its CSS line box (e.g. lim lower
+      // limit and a fraction denominator). The host WebView clips to the measured height.
+      height = Math.ceil(Math.max(rect.height, root.scrollHeight) + noteExtraHeight);
+    }
     if (!(height > 0)) {
       height = Math.ceil(root.scrollHeight) || 1;
     }
@@ -96,7 +101,9 @@
       r.webkitLineClamp = String(maxLines);
       r.overflow = "hidden";
     } else {
-      r.display = "block";
+      // A new formatting context keeps the last display formula's bottom margin inside
+      // an unconstrained note. Leave the existing question renderer's layout unchanged.
+      r.display = style.noteMarkup === true ? "flow-root" : "block";
       r.webkitBoxOrient = "";
       r.webkitLineClamp = "";
       r.overflow = "visible";
@@ -163,7 +170,10 @@
       renderSegments(payload.segments || []);
 
       var clamped = style.maxLines > 0;
-      var measure = function () { report(gen, widthDp, clamped); };
+      // Reserve a little font-scaled room for glyph ink beyond measured layout boxes.
+      var noteExtraHeight = !clamped && style.noteMarkup === true
+        ? Math.max(2, (style.fontSizePx || 16) * 0.3) : 0;
+      var measure = function () { report(gen, widthDp, clamped, noteExtraHeight); };
       measure();
       window.setTimeout(measure, 32);
       window.setTimeout(measure, 160);

@@ -70,10 +70,11 @@ internal fun NoteEditor(
     }
     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
     if (preview) {
+        val visibleBody = remember(name, draft.note) { KnowledgeFormat.readingBody(name, draft.note) }
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(vertical = 12.dp)) {
             item { Text(name.ifBlank { "笔记预览" }, style = MaterialTheme.typography.headlineSmall) }
-            if (draft.note.isBlank()) item { Text("还没有正文") } else noteMarkdown(draft.note)
+            if (draft.note.isBlank()) item { Text("还没有正文") } else if (visibleBody.isNotBlank()) noteMarkdown(visibleBody)
         }
     } else {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp),

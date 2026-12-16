@@ -48,6 +48,7 @@ internal object MathRenderPayload {
         builder.append("\"fontWeight\":\"").append(style.fontWeight).append("\",")
         builder.append("\"textAlign\":\"").append(escapeJson(style.textAlign)).append('"').append(',')
         builder.append("\"serifProse\":").append(style.serifProse).append(',')
+        if (style.noteMarkup) builder.append("\"noteMarkup\":true,")
         builder.append("\"maxLines\":").append(style.maxLines)
         builder.append("},")
 

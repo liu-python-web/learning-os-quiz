@@ -100,6 +100,17 @@ object KnowledgeFormat {
         value.take(length + 4).map { if (it.isISOControl()) ' ' else it }.joinToString("").trim()
             .take(length).dropLastWhile { it.isHighSurrogate() }.trimEnd()
 
+    // Rendering may reuse the app title as the first heading. Do not mutate the
+    // note itself: Markdown export, editing and portable backup retain all source.
+    private val openingHeading = Regex("""\A(?:[ \t]*\r?\n)* {0,3}#[ \t]+([^\r\n]+)(?:\r?\n|\z)""")
+
+    fun readingBody(title: String, markdown: String): String {
+        val first = openingHeading.find(markdown) ?: return markdown
+        val heading = first.groupValues[1].trim().replace(Regex("[ \\t]+#+$"), "").trimEnd()
+        if (heading != title) return markdown
+        return markdown.substring(first.range.last + 1).trimStart('\r', '\n')
+    }
+
     fun suggestedTitle(input: String): String = caption(
         input.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trimStart(' ', '#', '*', '>'), 42)
 
