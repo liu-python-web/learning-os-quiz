@@ -5,6 +5,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+    </queries>
+
     <application
         android:name="com.yiqiu.shirohaquiz.diagnostics.QuizApplication"
         android:icon="@mipmap/ic_launcher_default"
@@ -20,6 +28,16 @@
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/diagnostic_file_paths" />
+        </provider>
+
+        <provider
+            android:name="com.yiqiu.shirohaquiz.update.VerifiedUpdateFileProvider"
+            android:authorities="${applicationId}.verified_updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/verified_update_paths" />
         </provider>
 
         <activity

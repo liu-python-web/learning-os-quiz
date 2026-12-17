@@ -32,6 +32,15 @@ internal fun LazyListScope.noteMarkdown(text: String) {
     noteBlocks(text).forEach { block -> item { NoteBlock(block) } }
 }
 
+// Reuse typography, local formulas and safe table rendering in the editor's small preview.
+@Composable
+internal fun InlineMarkdownPreview(text: String) {
+    val blocks = remember(text) { noteBlocks(text) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        blocks.forEach { NoteBlock(it) }
+    }
+}
+
 internal fun noteBlocks(text: String): List<MarkdownBlock> = buildList {
     for (block in parseMarkdown(text).blocks) {
         when (block) {

@@ -127,9 +127,117 @@ class PracticeCheckpointTest {
         assertEquals(bank.questions.first().id, repo.studyRecords.single().questionResults.single().question.id)
     }
 
-    private fun seed(name: String, count: Int): QuizBank {
+    @Test fun wholeBankAndFilteredSessionsStaySeparateAcrossRestartAndReplacement() {
+        val bank = seed("合成章节题库", 5, listOf(" 第一章 ", "第一章", "第二章", "第二章", ""))
+        fun startChapter(chapter: String, type: String? = null): Boolean {
+            val filtered = repo.activePracticePoolSources(bank).filter { it.question.category.trim() == chapter }
+            return repo.startPracticeSession(
+                questionCount = filtered.size,
+                allowedTypes = setOf(QuestionType.SINGLE),
+                sourceItems = filtered,
+                sourceLabel = "章节练习",
+                randomize = false,
+                sessionScopeType = QuizRepository.PRACTICE_SCOPE_BANK,
+                checkpointChapter = chapter,
+                checkpointType = type
+            )
+        }
+        assertTrue(repo.startPracticeSession(5, setOf(QuestionType.SINGLE), randomize = false))
+        repo.toggleAnswer("A", multiple = false)
+        assertNotNull(repo.submitPracticeQuestion())
+        repo.nextQuestion()
+        repo.toggleAnswer("B", multiple = false) // A full-bank draft must survive.
+        assertTrue(startChapter("第一章"))
+        assertEquals(listOf("synthetic-0", "synthetic-1"), repo.practiceQuestions.map { it.id })
+        repo.toggleAnswer("B", multiple = false)
+        assertNotNull(repo.submitPracticeQuestion())
+        repo.nextQuestion()
+        repo.toggleAnswer("A", multiple = false)
+        assertTrue(startChapter("第二章"))
+        assertEquals(listOf("synthetic-2", "synthetic-3"), repo.practiceQuestions.map { it.id })
+        repo.toggleAnswer("B", multiple = false)
+        assertTrue(startChapter("", QuestionType.SINGLE.name))
+        assertEquals(listOf("synthetic-4"), repo.practiceQuestions.map { it.id })
+        assertEquals(setOf("synthetic-0"), repo.practiceRecordedQuestionIds(bank.id)) // De-duplicated across sessions.
+        val serialized = repo.encodePracticeCheckpoints()
+        assertEquals(5, org.json.JSONObject(serialized).getJSONObject(bank.id).getJSONArray("questions").length)
+        recreateRepository()
+
+        assertTrue(repo.resumeBankPractice(bank.id, "第二章"))
+        assertEquals(listOf("B"), repo.selectedAnswer)
+        assertTrue(repo.resumeBankPractice(bank.id, "第一章"))
+        assertEquals(1, repo.practiceIndex)
+        assertEquals(listOf("A"), repo.selectedAnswer)
+        assertTrue(startChapter("第一章"))
+        assertEquals(0, repo.practiceIndex)
+        assertEquals(1, repo.studyRecords.single().total)
+        assertEquals(bank.id, repo.studyRecords.single().bankId)
+
+        assertTrue(repo.resumeBankPractice(bank.id))
+        assertEquals(1, repo.practiceIndex)
+        assertEquals(listOf("B"), repo.selectedAnswer)
+        assertNull(repo.practiceResumeInfo(bank.id, ""))
+        assertTrue(repo.resumeBankPractice(bank.id, "", QuestionType.SINGLE.name))
+        assertEquals(listOf("synthetic-4"), repo.practiceQuestions.map { it.id })
+
+        repo.deleteBank(context, bank.id)
+        assertNull(repo.practiceResumeInfo(bank.id))
+        assertNull(repo.practiceResumeInfo(bank.id, "第一章"))
+        assertNull(repo.practiceResumeInfo(bank.id, "第二章"))
+        assertNull(repo.practiceResumeInfo(bank.id, "", QuestionType.SINGLE.name))
+    }
+
+    @Test fun filteredScopeRejectsQuestionsFromOutsideItsChapter() {
+        val bank = seed("边界题库", 2, listOf("第一章", "第二章"))
+        assertFalse(repo.startPracticeSession(
+            questionCount = 2, allowedTypes = setOf(QuestionType.SINGLE),
+            sourceItems = repo.activePracticePoolSources(bank), randomize = false,
+            sessionScopeType = QuizRepository.PRACTICE_SCOPE_BANK, checkpointChapter = "第一章"
+        ))
+        assertTrue(repo.practiceQuestions.isEmpty())
+        assertNull(repo.practiceResumeInfo(bank.id, "第一章"))
+    }
+
+    @Test fun explicitEditPreservesPausedScopesAndHistoricalAnswers() {
+        val bank = seed("跨范围编辑题库", 2, listOf("章节", "第二章"))
+        assertTrue(repo.startPracticeSession(2, setOf(QuestionType.SINGLE), randomize = false))
+        repo.toggleAnswer("A", multiple = false)
+        val old = requireNotNull(repo.submitPracticeQuestion())
+        assertTrue(old.correct)
+
+        fun openChapter(type: String?) = repo.startPracticeSession(
+            questionCount = 1, allowedTypes = setOf(QuestionType.SINGLE), randomize = false,
+            sourceItems = repo.activePracticePoolSources(bank).take(1),
+            sessionScopeType = QuizRepository.PRACTICE_SCOPE_BANK,
+            checkpointChapter = "章节", checkpointType = type
+        )
+
+        assertTrue(openChapter(null))
+        repo.toggleAnswer("B", multiple = false) // This option is removed by the other scope.
+        assertTrue(openChapter(QuestionType.SINGLE.name))
+        val current = requireNotNull(repo.currentPracticeQuestion())
+        val changed = current.copy(question = "已修订题干", options = listOf(Option("A", "甲"), Option("C", "丙")),
+            answer = listOf("C"))
+        assertTrue(repo.updateCurrentPracticeQuestion(changed))
+        recreateRepository()
+
+        assertTrue(repo.resumeBankPractice(bank.id))
+        assertEquals("已修订题干", repo.currentPracticeQuestion()?.question)
+        val previous = repo.practiceAnswerResults.values.single()
+        assertTrue(previous.correct)
+        assertEquals(listOf("A"), previous.question.answer)
+        assertEquals(current.question, previous.question.question)
+
+        assertTrue(repo.resumeBankPractice(bank.id, "章节"))
+        assertTrue(repo.selectedAnswer.isEmpty())
+        repo.toggleAnswer("C", multiple = false)
+        assertEquals(true, repo.submitPracticeQuestion()?.correct)
+    }
+
+    private fun seed(name: String, count: Int, chapters: List<String> = emptyList()): QuizBank {
         repo.importBank(context, name, List(count) { i ->
             Question(id = "synthetic-$i", type = QuestionType.SINGLE, question = "合成题 $i",
+                category = chapters.getOrElse(i) { "" },
                 options = listOf(Option("A", "甲"), Option("B", "乙")), answer = listOf("A"))
         })
         return repo.banks.single { it.name == name }

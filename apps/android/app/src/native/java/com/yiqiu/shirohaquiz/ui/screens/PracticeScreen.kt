@@ -52,6 +52,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -63,11 +64,15 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -111,6 +116,7 @@ import com.yiqiu.shirohaquiz.R
 import com.yiqiu.shirohaquiz.ai.AiSingleQuestionConversationMessage
 import com.yiqiu.shirohaquiz.ai.AiSingleQuestionAnalysis
 import com.yiqiu.shirohaquiz.ai.ShirohaAiClient
+import com.yiqiu.shirohaquiz.importer.model.ClozeItem
 import com.yiqiu.shirohaquiz.importer.model.ClozeSupport
 import com.yiqiu.shirohaquiz.importer.model.MultiBlankSupport
 import com.yiqiu.shirohaquiz.importer.parser.AnswerTokenParser
@@ -121,6 +127,8 @@ import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.state.QuestionCheckResult
 import com.yiqiu.shirohaquiz.state.QuizRepository
+import com.yiqiu.shirohaquiz.state.parsePracticeEditKeys
+import com.yiqiu.shirohaquiz.state.validatePracticeQuestionEdit
 import com.yiqiu.shirohaquiz.ui.components.ActionPillButton
 import com.yiqiu.shirohaquiz.ui.components.AiAnalysisFillPanel
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
@@ -130,6 +138,7 @@ import com.yiqiu.shirohaquiz.ui.components.questionInkLayer
 import com.yiqiu.shirohaquiz.ui.components.questionLegacyInkLayer
 import com.yiqiu.shirohaquiz.ui.components.IllustrationHeroCard
 import com.yiqiu.shirohaquiz.ui.components.MultiBlankAnswerEditor
+import com.yiqiu.shirohaquiz.ui.components.ClozeAnswerEditor
 import com.yiqiu.shirohaquiz.ui.components.ClozeAnswerInputs
 import com.yiqiu.shirohaquiz.ui.components.MultiBlankAnswerInputs
 import com.yiqiu.shirohaquiz.ui.components.NoticeCard
@@ -353,7 +362,7 @@ internal fun PracticeScreen(
     val practiceAnsweredCount = QuizRepository.practiceAnsweredCount()
     val practiceScoredAnsweredCount = QuizRepository.practiceScoredAnsweredCount()
     val practiceCorrectCount = QuizRepository.practiceCorrectCount()
-    val screenScrollState = rememberScrollState()
+    val screenScrollState = sessionUi.forSeed(QuizRepository.practiceOptionShuffleSeed).scrollState
     LaunchedEffect(isPracticeRunning, practiceScopeKey) {
         if (!isPracticeRunning) screenScrollState.scrollTo(0)
     }
@@ -463,7 +472,7 @@ internal fun PracticeScreen(
         val savedResult = QuizRepository.practiceAnswerResults[currentSessionKey]
         val effectiveResult = result ?: savedResult?.let { saved ->
             QuestionCheckResult(
-                question = question,
+                question = saved.question,
                 userAnswer = saved.userAnswer,
                 userBlankAnswers = saved.userBlankAnswers,
                 correct = saved.correct,
@@ -624,7 +633,7 @@ internal fun PracticeScreen(
         val effectiveCorrectAnswersForDisplay = currentMissingAnswerAiState
             .takeIf { it.status == MissingAnswerAiReferenceStatus.READY && it.referenceAnswer.isNotEmpty() }
             ?.let { state -> optionCorrectAnswersForDisplay(question.copy(answer = state.referenceAnswer)) }
-            ?: optionCorrectAnswersForDisplay(question)
+            ?: optionCorrectAnswersForDisplay(savedResult?.question ?: question)
         val hasLocalReferenceAnswer = practiceQuestionHasUsableReferenceAnswer(question)
         val shouldUseMissingAnswerAi = question.type != QuestionType.CLOZE &&
             QuizRepository.aiMissingAnswerReferenceEnabled && !hasLocalReferenceAnswer
@@ -1140,8 +1149,17 @@ internal fun PracticeScreen(
                     favorited = isCurrentQuestionFavorited,
                     onClick = { QuizRepository.toggleCurrentPracticeFavorite(context) }
                 )
-                if (QuizRepository.practiceQuickEditEnabled && question.type != QuestionType.CLOZE) {
-                    QuickEditQuestionIconButton(onClick = onOpenQuickEdit)
+                if (noteBank != null) {
+                    val edit = {
+                        notedQuestions.add(currentSessionKey)
+                        onOpenQuickEdit()
+                    }
+                    if (QuizRepository.practiceQuickEditEnabled) {
+                        IconButton(onClick = edit) {
+                            Icon(Icons.Rounded.EditNote, contentDescription = "快速编辑当前题目")
+                        }
+                    }
+                    QuestionMoreMenu(onEdit = edit)
                 }
                 if (QuizRepository.canSlashCurrentPracticeQuestion()) {
                     SlashQuestionRoundButton(
@@ -1188,7 +1206,11 @@ internal fun PracticeScreen(
                 QuestionType.CLOZE -> {
                     Box(modifier = Modifier.fillMaxWidth().questionInkLayer(questionInk, "cloze")) {
                     ClozeAnswerInputs(
-                        question = question,
+                        question = savedResult?.question?.clozeItems?.associateBy { it.number }?.let { historical ->
+                            question.copy(clozeItems = question.clozeItems.map { item ->
+                                item.copy(answer = historical[item.number]?.answer.orEmpty())
+                            })
+                        } ?: question,
                         values = displayedSelection,
                         enabled = !isSubmitted && !isBatchSubmitted && !isReciteMode,
                         showCorrect = isSubmitted || isBatchSubmitted || isReciteMode,
@@ -1354,14 +1376,30 @@ internal fun PracticeScreen(
                 }
                 Spacer(Modifier.height(16.dp))
                 if (!isReciteMode && effectiveResult != null) {
-                    if (savedResult?.selfAssessment != null) {
-                        AnswerResultCapsule(correct = savedResult.selfAssessment, selfAssessed = true)
-                    } else if (effectiveResult.autoScored) {
-                        AnswerResultCapsule(correct = effectiveResult.correct)
-                    } else {
-                        SubjectiveSubmittedCapsule(
-                            label = if (!hasLocalReferenceAnswer && question.type != QuestionType.SHORT) "已提交 · 无可靠标准答案" else if (question.type == QuestionType.SHORT) "已提交 · 未评" else "已提交作答"
-                        )
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        // Match the button touch height so the badge and rounded action align.
+                        Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                            if (savedResult?.selfAssessment != null) {
+                                AnswerResultCapsule(correct = savedResult.selfAssessment, selfAssessed = true)
+                            } else if (effectiveResult.autoScored) {
+                                AnswerResultCapsule(correct = effectiveResult.correct)
+                            } else {
+                                SubjectiveSubmittedCapsule(
+                                    label = if (!hasLocalReferenceAnswer && question.type != QuestionType.SHORT) "已提交 · 无可靠标准答案" else if (question.type == QuestionType.SHORT) "已提交 · 未评" else "已提交作答"
+                                )
+                            }
+                        }
+                        PracticeNoteEntry(noteCounts, noteBank, question, openNotes)
+                    }
+                    if (savedResult != null && (savedResult.question.answer != question.answer ||
+                            savedResult.question.clozeItems != question.clozeItems)) {
+                        Text("本次结果按提交时的答案保留；下次作答使用修改后的答案。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(Modifier.height(8.dp))
                 }
@@ -1421,7 +1459,7 @@ internal fun PracticeScreen(
                         modifier = Modifier.heightIn(min = 48.dp),
                         onClick = { analysisExpanded = !analysisExpanded }
                     ) { Text(if (analysisExpanded) "收起解析" else "展开解析") }
-                    PracticeNoteEntry(noteCounts, noteBank, question, openNotes)
+                    if (isReciteMode) PracticeNoteEntry(noteCounts, noteBank, question, openNotes)
                 }
                 if (analysisExpanded) {
                     Spacer(Modifier.height(4.dp))
@@ -1678,8 +1716,8 @@ internal fun PracticeQuickEditScreen(
         verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
     ) {
         ShirohaHeader(
-            kicker = "Quick Edit",
-            title = "快速编辑题目",
+            kicker = "题库",
+            title = "编辑本题",
             subtitle = "修正当前练习题后，可直接返回继续刷题。"
         )
 
@@ -1702,12 +1740,29 @@ internal fun PracticeQuickEditScreen(
         var blankAnswerDrafts by draft.blankAnswerDrafts
         var analysisText by draft.analysisText
         var optionDrafts by draft.optionDrafts
+        var clozeDrafts by draft.clozeDrafts
+        var preview by rememberSaveable(currentSessionKey) { mutableStateOf(false) }
         var savedNotice by draft.savedNotice
         val isObjective = question.type == QuestionType.SINGLE ||
             question.type == QuestionType.MULTIPLE ||
             question.type == QuestionType.JUDGE
         val isStructuredBlank = question.type == QuestionType.BLANK && blankAnswerDrafts.isNotEmpty()
         val detectedBlankCount = MultiBlankSupport.countExplicitBlanks(questionText)
+        val proposed = question.copy(
+            question = normalizeQuickEditMultilineText(questionText),
+            options = if (isObjective) optionDrafts.map { it.copy(text = normalizeQuickEditMultilineText(it.text)) } else question.options,
+            answer = when {
+                question.type == QuestionType.CLOZE -> clozeDrafts.map { it.answer }
+                isStructuredBlank -> MultiBlankSupport.compatibilityAnswer(blankAnswerDrafts)
+                isObjective -> parsePracticeEditKeys(answerText, question.copy(options = optionDrafts))
+                else -> if (answerText == draft.initialAnswerText) question.answer
+                    else parseQuickEditAnswer(answerText, question.type, optionDrafts)
+            },
+            blankAnswers = if (isStructuredBlank) blankAnswerDrafts else emptyList(),
+            clozeItems = clozeDrafts,
+            analysis = normalizeQuickEditMultilineText(analysisText)
+        )
+        BackHandler { editDrafts.remove(currentSessionKey); onBack() }
 
         GlassCard {
             FlowRow(
@@ -1717,163 +1772,176 @@ internal fun PracticeQuickEditScreen(
                 StatusChip("第 ${question.number.ifBlank { "-" }} 题")
                 StatusChip(typeLabel(question.type))
                 StatusChip("保留题型")
+                TextButton(onClick = { preview = !preview }) { Text(if (preview) "返回编辑" else "预览排版") }
             }
             Spacer(Modifier.height(14.dp))
-            OutlinedTextField(
-                value = questionText,
-                onValueChange = {
-                    questionText = it
-                    savedNotice = ""
-                },
-                label = { Text("题干") },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 4,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default)
-            )
-
-            if (question.images.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                NoticeCard("图片题图暂不在快速编辑中修改，保存后会继续保留原题图片。")
-            }
-
-            if (isObjective) {
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    text = "选项",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+            if (preview) {
+                PracticeQuestionEditPreview(proposed)
+            } else {
+                OutlinedTextField(
+                    value = questionText,
+                    onValueChange = {
+                        questionText = it
+                        savedNotice = ""
+                    },
+                    label = { Text("题干") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 4,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default)
                 )
-                Spacer(Modifier.height(8.dp))
-                optionDrafts.forEachIndexed { index, option ->
-                    OutlinedTextField(
-                        value = option.text,
-                        onValueChange = { value ->
-                            optionDrafts = optionDrafts.toMutableList().also { drafts ->
-                                drafts[index] = option.copy(text = value)
-                            }
-                            savedNotice = ""
-                        },
-                        label = { Text("选项 ${option.key}") },
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
+
+                if (question.images.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    NoticeCard("图片题图暂不在快速编辑中修改，保存后会继续保留原题图片。")
+                }
+
+                if (isObjective) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = "选项",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(8.dp))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ActionPillButton(
-                        icon = Icons.Rounded.Add,
-                        text = "新增选项",
-                        primary = false,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp),
-                        fillWidthContent = true,
-                        onClick = {
-                            nextQuickEditOptionKey(optionDrafts)?.let { key ->
-                                optionDrafts = optionDrafts + Option(key = key, text = "")
+                    optionDrafts.forEachIndexed { index, option ->
+                        OutlinedTextField(
+                            value = option.text,
+                            onValueChange = { value ->
+                                optionDrafts = optionDrafts.toMutableList().also { drafts ->
+                                    drafts[index] = option.copy(text = value)
+                                }
                                 savedNotice = ""
+                            },
+                            label = { Text("选项 ${option.key}") },
+                            readOnly = question.type == QuestionType.JUDGE,
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (question.type != QuestionType.JUDGE) Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ActionPillButton(
+                            icon = Icons.Rounded.Add,
+                            text = "新增选项",
+                            primary = false,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp),
+                            fillWidthContent = true,
+                            enabled = nextQuickEditOptionKey(optionDrafts) != null,
+                            onClick = {
+                                nextQuickEditOptionKey(optionDrafts)?.let { key ->
+                                    optionDrafts = optionDrafts + Option(key = key, text = "")
+                                    savedNotice = ""
+                                }
                             }
-                        }
-                    )
-                    ActionPillButton(
-                        icon = Icons.Rounded.DeleteOutline,
-                        text = "删除最后",
-                        primary = false,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp),
-                        fillWidthContent = true,
-                        enabled = optionDrafts.size > minimumOptionCount(question.type),
-                        onClick = {
-                            if (optionDrafts.size > minimumOptionCount(question.type)) {
+                        )
+                        ActionPillButton(
+                            icon = Icons.Rounded.DeleteOutline,
+                            text = "删除最后",
+                            primary = false,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp),
+                            fillWidthContent = true,
+                            enabled = optionDrafts.size > minimumOptionCount(question.type) &&
+                                question.imagesAt("option:${optionDrafts.last().key}").isEmpty(),
+                            onClick = {
                                 optionDrafts = optionDrafts.dropLast(1)
                                 savedNotice = ""
                             }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+                if (question.type == QuestionType.CLOZE) {
+                    ClozeAnswerEditor(question.copy(clozeItems = clozeDrafts)) {
+                        clozeDrafts = it.clozeItems
+                        savedNotice = ""
+                    }
+                } else if (question.type == QuestionType.JUDGE) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        optionDrafts.forEach { option ->
+                            FilterChip(selected = option.key in proposed.answer,
+                                onClick = { answerText = option.key; savedNotice = "" },
+                                label = { Text(option.text) })
+                        }
+                    }
+                } else if (isStructuredBlank) {
+                    MultiBlankAnswerEditor(
+                        blankAnswers = blankAnswerDrafts,
+                        detectedBlankCount = detectedBlankCount,
+                        onChange = {
+                            blankAnswerDrafts = it
+                            answerText = MultiBlankSupport.compatibilityAnswer(it).firstOrNull().orEmpty()
+                            savedNotice = ""
+                        },
+                        onDisable = {
+                            answerText = MultiBlankSupport.compatibilityAnswer(blankAnswerDrafts).firstOrNull().orEmpty()
+                            blankAnswerDrafts = emptyList()
+                            savedNotice = "已退出多空模式，保存后按旧版整体答案处理。"
                         }
                     )
+                } else {
+                    OutlinedTextField(
+                        value = answerText,
+                        onValueChange = {
+                            answerText = it
+                            savedNotice = ""
+                        },
+                        label = { Text(if (isObjective) "答案，例如 A 或 A/B" else "参考答案") },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = when {
+                            isObjective -> 1
+                            question.type == QuestionType.SHORT -> 6
+                            else -> 2
+                        },
+                        maxLines = if (question.type == QuestionType.SHORT) 16 else Int.MAX_VALUE,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Text,
+                            imeAction = if (question.type == QuestionType.SHORT) ImeAction.Default else ImeAction.Next
+                        )
+                    )
+                    if (question.type == QuestionType.BLANK && detectedBlankCount > 1) {
+                        Spacer(Modifier.height(8.dp))
+                        ActionPillButton(
+                            icon = Icons.Rounded.Add,
+                            text = "启用多空答案",
+                            primary = false,
+                            onClick = {
+                                blankAnswerDrafts = MultiBlankSupport.initialGroups(questionText, parseQuickEditAnswer(answerText, question.type, emptyList()))
+                                savedNotice = "请按题空顺序填写每一空答案。"
+                            }
+                        )
+                    }
                 }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            if (isStructuredBlank) {
-                MultiBlankAnswerEditor(
-                    blankAnswers = blankAnswerDrafts,
-                    detectedBlankCount = detectedBlankCount,
-                    onChange = {
-                        blankAnswerDrafts = it
-                        answerText = MultiBlankSupport.compatibilityAnswer(it).firstOrNull().orEmpty()
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = analysisText,
+                    onValueChange = {
+                        analysisText = it
                         savedNotice = ""
                     },
-                    onDisable = {
-                        answerText = MultiBlankSupport.compatibilityAnswer(blankAnswerDrafts).firstOrNull().orEmpty()
-                        blankAnswerDrafts = emptyList()
-                        savedNotice = "已退出多空模式，保存后按旧版整体答案处理。"
+                    label = { Text("解析") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 4,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default)
+                )
+                Spacer(Modifier.height(10.dp))
+                AiAnalysisFillPanel(
+                    question = proposed,
+                    currentAnalysis = analysisText,
+                    onApplyAnalysis = { value ->
+                        analysisText = value
+                        savedNotice = "AI 建议解析已写入编辑框，保存后才会更新题库。"
                     }
                 )
-            } else {
-                OutlinedTextField(
-                    value = answerText,
-                    onValueChange = {
-                        answerText = it
-                        savedNotice = ""
-                    },
-                    label = { Text(if (isObjective) "答案，例如 A 或 A/B" else "参考答案") },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = when {
-                        isObjective -> 1
-                        question.type == QuestionType.SHORT -> 6
-                        else -> 2
-                    },
-                    maxLines = if (question.type == QuestionType.SHORT) 16 else Int.MAX_VALUE,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Text,
-                        imeAction = if (question.type == QuestionType.SHORT) ImeAction.Default else ImeAction.Next
-                    )
-                )
-                if (question.type == QuestionType.BLANK && detectedBlankCount > 1) {
-                    Spacer(Modifier.height(8.dp))
-                    ActionPillButton(
-                        icon = Icons.Rounded.Add,
-                        text = "启用多空答案",
-                        primary = false,
-                        onClick = {
-                            blankAnswerDrafts = MultiBlankSupport.initialGroups(questionText, parseQuickEditAnswer(answerText, question.type, emptyList()))
-                            savedNotice = "请按题空顺序填写每一空答案。"
-                        }
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = analysisText,
-                onValueChange = {
-                    analysisText = it
-                    savedNotice = ""
-                },
-                label = { Text("解析") },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 4,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default)
-            )
-            Spacer(Modifier.height(10.dp))
-            AiAnalysisFillPanel(
-                question = question.copy(
-                    question = questionText.trim(),
-                    options = if (isObjective) optionDrafts.map { it.copy(text = it.text.trim()) } else emptyList(),
-                    answer = if (isStructuredBlank) MultiBlankSupport.compatibilityAnswer(blankAnswerDrafts) else parseQuickEditAnswer(answerText, question.type, optionDrafts),
-                    blankAnswers = if (isStructuredBlank) blankAnswerDrafts else emptyList(),
-                    analysis = analysisText.trim()
-                ),
-                currentAnalysis = analysisText,
-                onApplyAnalysis = { value ->
-                    analysisText = value
-                    savedNotice = "AI 建议解析已写入编辑框，保存后才会更新题库。"
-                }
-            )
 
+            }
             if (savedNotice.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
                 NoticeCard(savedNotice)
@@ -1897,21 +1965,17 @@ internal fun PracticeQuickEditScreen(
             ActionPillButton(
                 icon = Icons.Rounded.CheckCircle,
                 text = "保存修改",
-                primary = questionText.isNotBlank(),
+                primary = true,
                 modifier = Modifier
                     .weight(1f)
                     .height(50.dp),
                 fillWidthContent = true,
-                enabled = questionText.isNotBlank(),
                 onClick = {
-                    val updatedQuestion = question.copy(
-                        question = questionText.trim(),
-                        options = if (isObjective) optionDrafts.map { it.copy(text = it.text.trim()) } else emptyList(),
-                        answer = if (isStructuredBlank) MultiBlankSupport.compatibilityAnswer(blankAnswerDrafts) else parseQuickEditAnswer(answerText, question.type, optionDrafts),
-                        blankAnswers = if (isStructuredBlank) blankAnswerDrafts else emptyList(),
-                        analysis = analysisText.trim()
-                    )
-                    if (QuizRepository.updateCurrentPracticeQuestion(updatedQuestion)) {
+                    val error = validatePracticeQuestionEdit(question, proposed)
+                    if (error != null) {
+                        savedNotice = error
+                        preview = false
+                    } else if (QuizRepository.updateCurrentPracticeQuestion(proposed)) {
                         editDrafts.remove(currentSessionKey)
                         onBack()
                     } else {
@@ -1923,6 +1987,35 @@ internal fun PracticeQuickEditScreen(
     }
 }
 
+
+@Composable
+private fun PracticeQuestionEditPreview(question: Question) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        EditPreviewField("题干", question.question)
+        QuestionImagesBlock(question.imagesAt("stem"))
+        question.options.forEach { option ->
+            EditPreviewField("选项 ${option.key}", option.text)
+            QuestionImagesBlock(question.imagesAt("option:${option.key}"))
+        }
+        question.clozeItems.forEach { item ->
+            Text("第 ${item.number} 空", style = MaterialTheme.typography.titleSmall)
+            item.options.forEach { EditPreviewField(it.key, it.text) }
+        }
+        val answer = question.answer.joinToString(
+            if (question.type == QuestionType.SHORT) "\n\n" else " / "
+        )
+        EditPreviewField("参考答案", answer)
+        QuestionImagesBlock(question.imagesAt("answer"))
+        EditPreviewField("解析", question.analysis)
+        QuestionImagesBlock(question.imagesAt("analysis"))
+    }
+}
+
+@Composable
+private fun EditPreviewField(label: String, value: String) {
+    Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (value.isNotBlank()) InlineMarkdownPreview(value)
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -2372,26 +2465,17 @@ private fun FavoriteQuestionIconButton(
 }
 
 @Composable
-private fun QuickEditQuestionIconButton(
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.EditNote,
-            contentDescription = "快速编辑当前题目",
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp)
-        )
+private fun QuestionMoreMenu(onEdit: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(Icons.Rounded.MoreVert, contentDescription = "更多题目操作")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("编辑本题") },
+                leadingIcon = { Icon(Icons.Rounded.EditNote, contentDescription = null) },
+                onClick = { expanded = false; onEdit() })
+        }
     }
 }
 
@@ -3398,7 +3482,9 @@ private fun MissingAnswerAiReferenceCard(state: MissingAnswerAiReferenceState) {
 
 internal class PracticeQuickEditDraft(question: Question) {
     val questionText = mutableStateOf(question.question)
-    val answerText = mutableStateOf(question.answer.joinToString(if (question.type == QuestionType.SHORT) "\n\n" else " / "))
+    val initialAnswerText = question.answer.joinToString(if (question.type == QuestionType.SHORT) "\n\n" else " / ")
+    val answerText = mutableStateOf(initialAnswerText)
+    val clozeDrafts = mutableStateOf<List<ClozeItem>>(question.clozeItems)
     val blankAnswerDrafts = mutableStateOf(question.blankAnswers)
     val analysisText = mutableStateOf(question.analysis)
     val optionDrafts = mutableStateOf(initialQuickEditOptions(question))
@@ -3417,6 +3503,7 @@ internal class PracticeSessionUi {
     }
 
     class QuestionUi {
+        val scrollState = ScrollState(initial = 0)
         val quickEdits = mutableMapOf<String, PracticeQuickEditDraft>()
         val singleQuestionAiSessions = mutableStateMapOf<Pair<String, Boolean>, SingleQuestionAiSessionState>()
         val missingAnswerAiReferences = mutableStateMapOf<String, MissingAnswerAiReferenceState>()
@@ -3921,12 +4008,13 @@ private val practiceTypeOrder = listOf(
 
 
 private fun initialQuickEditOptions(question: Question): List<Option> {
+    if (question.type == QuestionType.JUDGE) {
+        val original = question.withJudgeOptions().options
+        val correct = question.judgeOptionKey("对")
+        return original.map { it.copy(text = if (it.key == correct) "对" else "错") }
+    }
     if (question.options.isNotEmpty()) return question.options
     return when (question.type) {
-        QuestionType.JUDGE -> listOf(
-            Option("A", "正确"),
-            Option("B", "错误")
-        )
         QuestionType.SINGLE,
         QuestionType.MULTIPLE -> listOf("A", "B", "C", "D").map { key -> Option(key, "") }
         else -> emptyList()
@@ -3942,7 +4030,7 @@ private fun minimumOptionCount(type: QuestionType): Int = when (type) {
 
 private fun nextQuickEditOptionKey(options: List<Option>): String? {
     val used = options.map { it.key.uppercase() }.toSet()
-    return ('A'..'Z').firstOrNull { it.toString() !in used }?.toString()
+    return ('A'..'H').firstOrNull { it.toString() !in used }?.toString()
 }
 
 private fun parseQuickEditAnswer(raw: String, type: QuestionType, options: List<Option>): List<String> {

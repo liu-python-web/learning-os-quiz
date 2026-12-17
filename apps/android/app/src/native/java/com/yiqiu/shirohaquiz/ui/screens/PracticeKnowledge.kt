@@ -1,5 +1,7 @@
 package com.yiqiu.shirohaquiz.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -64,7 +66,13 @@ internal fun PracticeNoteEntry(
 ) {
     val linkable = !bank?.id.isNullOrBlank() && question.id.isNotBlank()
     val count = counts?.get(bank?.id.orEmpty() to question.id) ?: 0
-    TextButton(onClick = onOpen, modifier = Modifier.heightIn(min = FlowTokens.TouchMin)) {
+    OutlinedButton(
+        onClick = onOpen,
+        modifier = Modifier.heightIn(min = FlowTokens.TouchMin),
+        shape = RoundedCornerShape(FlowTokens.NestedControl),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+    ) {
         Text(when {
             !linkable || counts == null -> "知识点"
             count > 0 -> "已记录知识点 · $count"

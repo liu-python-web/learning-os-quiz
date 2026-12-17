@@ -179,7 +179,7 @@ fun BankDetailScreen(
             onClick = { showPracticeFilter = true },
             enabled = QuizRepository.practiceAvailableQuestionCount(bank) > 0,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        ) { Text("分类刷题") }
+        ) { Text("按章节练习") }
         if (showPracticeFilter) {
             BankPracticeFilterDialog(
                 bank = bank,

@@ -455,11 +455,18 @@ object QuizRepository {
         val sequentialRecite: Boolean
     )
 
-    private val practiceCheckpoints = mutableStateMapOf<String, PracticeCheckpoint>()
-    private var activeCheckpointBank by mutableStateOf<String?>(null)
+    private data class PracticeCheckpointScope(val bankId: String, val chapter: String? = null, val type: String? = null) {
+        val filtered: Boolean get() = chapter != null || type != null
+        fun matches(question: Question): Boolean =
+            (chapter == null || question.category.trim() == chapter) &&
+                (type == null || question.practiceTypeKey() == type)
+    }
+
+    private val practiceCheckpoints = mutableStateMapOf<PracticeCheckpointScope, PracticeCheckpoint>()
+    private var activeCheckpointScope by mutableStateOf<PracticeCheckpointScope?>(null)
     private var activeCheckpointId by mutableStateOf<String?>(null)
     private var checkpointShuffle by mutableStateOf(false)
-    val hasActivePracticeCheckpoint: Boolean get() = activeCheckpointBank != null
+    val hasActivePracticeCheckpoint: Boolean get() = activeCheckpointScope != null
     val activePracticeOptionShuffleEnabled: Boolean
         get() = if (hasActivePracticeCheckpoint) checkpointShuffle else practiceOptionShuffleEnabled
     private var practiceStartedAt by mutableStateOf<Long?>(null)
@@ -850,8 +857,8 @@ object QuizRepository {
         val removedGroupName = normalizeBankGroupName(removingBank.groupName)
         val removingActive = activeBankId == bankId
         banks.removeAll { it.id == bankId }
-        practiceCheckpoints.remove(bankId)
-        if (activeCheckpointBank == bankId) activeCheckpointBank = null
+        practiceCheckpoints.keys.filter { it.bankId == bankId }.forEach { practiceCheckpoints.remove(it) }
+        if (activeCheckpointScope?.bankId == bankId) activeCheckpointScope = null
         wrongBook.removeAll { it.bankId == bankId }
         slashedQuestions.removeAll { it.bankId == bankId }
         favoriteQuestions.removeAll { it.bankId == bankId }
@@ -1351,7 +1358,9 @@ object QuizRepository {
         sourceBankIds: Map<String, String>? = null,
         sourceItems: List<PracticeQuestionSource>? = null,
         sessionScopeType: String? = null,
-        sessionScopeName: String? = null
+        sessionScopeName: String? = null,
+        checkpointChapter: String? = null,
+        checkpointType: String? = null
     ): Boolean {
         val selectedTypes = allowedTypes.ifEmpty { objectiveQuestionTypes() }
         val fallbackBank = activeBank()
@@ -1393,10 +1402,16 @@ object QuizRepository {
                         (sessionScopeType == null && sourceItems == null && sourceQuestions == null &&
                             practiceScopeType == PRACTICE_SCOPE_BANK))
             }
+        val checkpointScope = bankCheckpointId?.let {
+            PracticeCheckpointScope(it, checkpointChapter?.trim(), checkpointType)
+        }
+        if ((checkpointChapter != null || checkpointType != null) &&
+            (checkpointScope == null || selectedItems.any { !checkpointScope.matches(it.question) })
+        ) return false
         leavePracticeForAnotherSession(bankCheckpointId)
-        if (bankCheckpointId != null) archiveReplacedCheckpoint(bankCheckpointId)
-        activeCheckpointBank = bankCheckpointId
-        activeCheckpointId = bankCheckpointId?.let { UUID.randomUUID().toString() }
+        if (checkpointScope != null) archiveReplacedCheckpoint(checkpointScope)
+        activeCheckpointScope = checkpointScope
+        activeCheckpointId = checkpointScope?.let { UUID.randomUUID().toString() }
         checkpointShuffle = practiceOptionShuffleEnabled
         practiceSessionReciteMode = practiceReciteModeEnabled
         practiceQuestions = selectedItems.map { it.question }
@@ -1435,7 +1450,7 @@ object QuizRepository {
         practiceSequentialStartIndex = null
         practiceSequentialUsesReciteProgress = false
         practiceSequentialNextIndexAfterComplete = null
-        if (bankCheckpointId != null) {
+        if (checkpointScope != null) {
             capturePracticeCheckpoint()
             persist() // Archive and replacement are saved together.
         }
@@ -1449,35 +1464,90 @@ object QuizRepository {
         question.blankAnswers, question.clozeItems
     ).toString().hashCode()
 
-    private fun PracticeCheckpoint.resolveQuestions(bankId: String): List<Question>? {
-        val bank = banks.firstOrNull { it.id == bankId } ?: return null
+    /** Explicit local edits retain other session scopes without rebinding unrelated/stale drafts. */
+    private fun migratePausedCheckpointsForQuestionEdit(bankId: String, before: Question, after: Question) {
+        val oldSignature = practiceQuestionSignature(before)
+        val newSignature = practiceQuestionSignature(after)
+        if (oldSignature == newSignature) return
+        val sessionKey = practiceHistoryKey(bankId, before.id)
+        val paused = practiceCheckpoints.entries.filter { (scope, saved) ->
+            scope.bankId == bankId && scope != activeCheckpointScope &&
+                saved.questionIds.indexOf(before.id).let { it >= 0 && saved.questionSignatures.getOrNull(it) == oldSignature }
+        }.map { it.key to it.value }
+        for ((scope, checkpoint) in paused) {
+            if (!scope.matches(after)) continue
+            val index = checkpoint.questionIds.indexOf(before.id)
+            val signatures = checkpoint.questionSignatures.toMutableList().apply { set(index, newSignature) }
+            val drafts = checkpoint.drafts.toMutableMap()
+            drafts[sessionKey]?.let { draft ->
+                when (after.type) {
+                    QuestionType.SINGLE, QuestionType.MULTIPLE, QuestionType.JUDGE -> {
+                        val keys = after.options.mapTo(mutableSetOf()) { it.key.uppercase(Locale.ROOT) }
+                        drafts[sessionKey] = draft.filter { it.uppercase(Locale.ROOT) in keys }
+                    }
+                    QuestionType.CLOZE -> {
+                        drafts[sessionKey] = draft.mapIndexed { position, key ->
+                            key.takeIf {
+                                after.clozeItems.getOrNull(position)?.options?.any { option ->
+                                    option.key.equals(it, ignoreCase = true)
+                                } == true
+                            }.orEmpty()
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            practiceCheckpoints[scope] = checkpoint.copy(questionSignatures = signatures, drafts = drafts)
+        }
+    }
+
+    private fun PracticeCheckpoint.resolveQuestions(scope: PracticeCheckpointScope): List<Question>? {
+        val bank = banks.firstOrNull { it.id == scope.bankId } ?: return null
         val indexById = bank.questions.groupBy(Question::id)
         return questionIds.mapIndexed { index, id ->
             val question = indexById[id]?.singleOrNull() ?: return null
-            if (practiceQuestionSignature(question) != questionSignatures.getOrNull(index)) return null
+            if (!scope.matches(question) ||
+                practiceQuestionSignature(question) != questionSignatures.getOrNull(index)) return null
             question
         }
     }
 
-    internal fun practiceResumeInfo(bankId: String): PracticeResumeInfo? {
-        val checkpoint = practiceCheckpoints[bankId] ?: return null
+    internal fun practiceResumeInfo(bankId: String, chapter: String? = null, type: String? = null): PracticeResumeInfo? {
+        val scope = PracticeCheckpointScope(bankId, chapter?.trim(), type)
+        val checkpoint = practiceCheckpoints[scope] ?: return null
         val done = if (checkpoint.recite) checkpoint.index + 1 else checkpoint.results.size
         return PracticeResumeInfo(done.coerceAtMost(checkpoint.questionIds.size), checkpoint.questionIds.size,
-            activeCheckpointBank == bankId || checkpoint.resolveQuestions(bankId) != null)
+            activeCheckpointScope == scope || checkpoint.resolveQuestions(scope) != null)
     }
 
-    internal fun resumeBankPractice(bankId: String): Boolean {
-        if (activeCheckpointBank == bankId && practiceQuestions.isNotEmpty()) return true
-        val checkpoint = practiceCheckpoints[bankId] ?: return false
-        val questions = checkpoint.resolveQuestions(bankId) ?: return false
+    internal fun practiceRecordedQuestionIds(bankId: String): Set<String> = buildSet {
+        studyRecords.forEach { record ->
+            record.questionResults.forEach { result ->
+                if ((result.sourceBankId?.takeIf { it.isNotBlank() } ?: record.bankId) == bankId) {
+                    add(result.question.id)
+                }
+            }
+        }
+        practiceCheckpoints.forEach { (scope, checkpoint) ->
+            if (scope.bankId == bankId) checkpoint.results.forEach { add(it.question.id) }
+        }
+    }
+
+    internal fun resumeBankPractice(bankId: String, chapter: String? = null, type: String? = null): Boolean {
+        val scope = PracticeCheckpointScope(bankId, chapter?.trim(), type)
+        if (activeCheckpointScope == scope && practiceQuestions.isNotEmpty()) return true
+        val checkpoint = practiceCheckpoints[scope] ?: return false
+        val questions = checkpoint.resolveQuestions(scope) ?: return false
         val bank = banks.firstOrNull { it.id == bankId } ?: return false
         if (questions.isEmpty()) return false
         leavePracticeForAnotherSession(bankId)
-        activeCheckpointBank = bankId
+        activeCheckpointScope = scope
         activeCheckpointId = checkpoint.id
         checkpointShuffle = checkpoint.shuffle
-        practiceScopeType = PRACTICE_SCOPE_BANK
-        practiceScopeValue = bankId
+        if (!scope.filtered) {
+            practiceScopeType = PRACTICE_SCOPE_BANK
+            practiceScopeValue = bankId
+        }
         practiceQuestions = questions
         practiceQuestionSessionKeys = buildPracticeSessionKeys(questions.map {
             PracticeQuestionSource(bank.id, bank.name, bank.groupName, it)
@@ -1524,8 +1594,9 @@ object QuizRepository {
         }
     }
 
-    private fun archiveReplacedCheckpoint(bankId: String) {
-        val replaced = practiceCheckpoints.remove(bankId) ?: return
+    private fun archiveReplacedCheckpoint(scope: PracticeCheckpointScope) {
+        val bankId = scope.bankId
+        val replaced = practiceCheckpoints.remove(scope) ?: return
         commitSelfAssessmentContributions(replaced.id)
         val id = "practice_${replaced.id}"
         if (replaced.results.isNotEmpty() && studyRecords.none { it.id == id }) {
@@ -1548,11 +1619,11 @@ object QuizRepository {
     }
 
     private fun capturePracticeCheckpoint() {
-        val bankId = activeCheckpointBank ?: return
+        val scope = activeCheckpointScope ?: return
         val id = activeCheckpointId ?: return
-        if (practiceQuestions.isEmpty() || banks.none { it.id == bankId }) return
+        if (practiceQuestions.isEmpty() || banks.none { it.id == scope.bankId }) return
         val now = System.currentTimeMillis()
-        practiceCheckpoints[bankId] = PracticeCheckpoint(
+        practiceCheckpoints[scope] = PracticeCheckpoint(
             id = id,
             questionIds = practiceQuestions.map(Question::id),
             questionSignatures = practiceQuestions.map(::practiceQuestionSignature),
@@ -1587,8 +1658,18 @@ object QuizRepository {
     }
 
     internal fun encodePracticeCheckpoints(): String = JSONObject().apply {
-        practiceCheckpoints.forEach { (bankId, saved) ->
-            put(bankId, JSONObject().apply {
+        val bankIds = practiceCheckpoints.keys.mapTo(mutableSetOf()) { it.bankId }
+        practiceCheckpoints.forEach { (scope, saved) ->
+            // Retain the legacy key for bank-wide sessions; don't let arbitrary imported IDs collide
+            // with a different filter's storage key.
+            var key = if (scope.filtered) "filter:" + saved.id else scope.bankId
+            if (scope.filtered) while (key in bankIds || has(key)) key = "filter:$key"
+            put(key, JSONObject().apply {
+                if (scope.filtered) {
+                    put("bankId", scope.bankId)
+                    scope.chapter?.let { put("chapter", it) }
+                    scope.type?.let { put("type", it) }
+                }
                 put("id", saved.id)
                 put("questions", JSONArray(saved.questionIds))
                 put("signatures", JSONArray(saved.questionSignatures))
@@ -1620,18 +1701,24 @@ object QuizRepository {
         practiceCheckpoints.clear()
         if (json.isNullOrBlank()) return
         val root = runCatching { JSONObject(json) }.reportDataReadFailure().getOrNull() ?: return
-        root.keys().forEach { bankId ->
+        root.keys().forEach { key ->
             runCatching {
-                val item = root.getJSONObject(bankId)
+                val item = root.getJSONObject(key)
+                val chapter = if (item.has("chapter") && !item.isNull("chapter")) item.getString("chapter") else null
+                val type = if (item.has("type") && !item.isNull("type")) item.getString("type") else null
+                val scope = PracticeCheckpointScope(
+                    if (chapter != null || type != null) item.getString("bankId") else key, chapter, type
+                )
                 val questions = parseOrderedStringArray(item.getJSONArray("questions"))
                 val signatures = item.getJSONArray("signatures")
                 val id = item.getString("id")
                 if (questions.isEmpty() || questions.size != signatures.length() ||
-                    questions.any(String::isBlank) || questions.toSet().size != questions.size || id.isBlank()
+                    questions.any(String::isBlank) || questions.toSet().size != questions.size || id.isBlank() ||
+                    scope.bankId.isBlank()
                 ) return@forEach
                 val drafts = item.optJSONObject("drafts") ?: JSONObject()
                 fun optionalIndex(key: String): Int? = item.optInt(key, -1).takeIf { it >= 0 }
-                practiceCheckpoints[bankId] = PracticeCheckpoint(
+                practiceCheckpoints[scope] = PracticeCheckpoint(
                     id = id,
                     questionIds = questions,
                     questionSignatures = List(signatures.length()) { signatures.getInt(it) },
@@ -1774,55 +1861,54 @@ object QuizRepository {
 
     fun updateCurrentPracticeQuestion(updated: Question): Boolean {
         val current = currentPracticeQuestion() ?: return false
-        val targetBank = bankForPracticeQuestion(current) ?: return false
+        val targetBank = currentPracticeSourceBank() ?: return false
         val bankIndex = banks.indexOfFirst { it.id == targetBank.id }
         if (bankIndex < 0) return false
-        val questionIndex = banks[bankIndex].questions.indexOfFirst { it.id == current.id }
-        if (questionIndex < 0) return false
+        val bank = banks[bankIndex]
+        val questionIndex = bank.questions.indexOfFirst { it.id == current.id }
+        if (questionIndex < 0 || bank.questions.count { it.id == current.id } != 1) return false
 
-        val sanitizedUpdated = sanitizeQuestion(
-            updated.copy(
-                id = current.id,
-                number = current.number,
-                type = current.type,
-                category = current.category,
-                images = current.images,
-                score = current.score
-            )
-        )
-
-        val updatedQuestions = banks[bankIndex].questions.toMutableList()
-        updatedQuestions[questionIndex] = sanitizedUpdated
-        banks[bankIndex] = banks[bankIndex].copy(questions = updatedQuestions)
-
-        val currentIndex = practiceIndex.coerceIn(0, practiceQuestions.lastIndex)
-        practiceQuestions = practiceQuestions.toMutableList().also { it[currentIndex] = sanitizedUpdated }
-        val currentSessionKey = practiceSessionKeyAt(currentIndex).orEmpty()
-        val mappedBankId = practiceQuestionBankIds[currentSessionKey] ?: targetBank.id
-        for (index in wrongBook.indices) {
-            val entry = wrongBook[index]
-            if (entry.bankId == mappedBankId && entry.question.id == current.id) {
-                wrongBook[index] = entry.copy(
-                    bankName = banks[bankIndex].name,
-                    question = sanitizedUpdated
-                )
+        val original = bank.questions[questionIndex]
+        if (validatePracticeQuestionEdit(original, updated) != null) return false
+        // Do not run the legacy importer answer-bracket heuristic here: literal brackets can
+        // be part of a hand-edited question, formula, or code snippet.
+        val edited = sanitizeQuestion(mergePracticeQuestionEdit(original, updated))
+        val updatedQuestions = bank.questions.toMutableList().also { it[questionIndex] = edited }
+        banks[bankIndex] = bank.copy(questions = updatedQuestions)
+        val matches = practiceQuestions.indices.filter { index ->
+            practiceQuestions[index].id == current.id && bankForPracticeIndex(index)?.id == bank.id
+        }
+        practiceQuestions = practiceQuestions.mapIndexed { index, question ->
+            if (index in matches) edited else question
+        }
+        for (i in wrongBook.indices) {
+            val entry = wrongBook[i]
+            if (entry.bankId == bank.id && entry.question.id == current.id) {
+                wrongBook[i] = entry.copy(question = edited)
             }
         }
-        for (index in favoriteQuestions.indices) {
-            val entry = favoriteQuestions[index]
-            if (entry.bankId == mappedBankId && entry.question.id == current.id) {
-                favoriteQuestions[index] = entry.copy(
-                    bankName = banks[bankIndex].name,
-                    question = sanitizedUpdated
-                )
+        for (i in favoriteQuestions.indices) {
+            val entry = favoriteQuestions[i]
+            if (entry.bankId == bank.id && entry.question.id == current.id) {
+                favoriteQuestions[i] = entry.copy(question = edited)
             }
         }
 
-        practiceSessionResults.remove(currentSessionKey)
-        practiceAnswerResults.remove(currentSessionKey)
-        practiceDraftAnswers.remove(currentSessionKey)
-        if (practiceLastResult?.question?.id == current.id) practiceLastResult = null
-        selectedAnswer = emptyList()
+        // Both stored records and submitted results for the unfinished session are immutable.
+        // Only filter removed option keys out of unsent choice drafts.
+        if (edited.type in listOf(QuestionType.SINGLE, QuestionType.MULTIPLE, QuestionType.JUDGE)) {
+            val keys = edited.options.map { it.key.uppercase() }.toSet()
+            for (index in matches) {
+                val key = practiceSessionKeyAt(index) ?: continue
+                if (!practiceAnswerResults.containsKey(key)) {
+                    practiceDraftAnswers[key]?.let { draft ->
+                        practiceDraftAnswers[key] = draft.filter { it.uppercase() in keys }
+                    }
+                    if (index == practiceIndex) selectedAnswer = selectedAnswer.filter { it.uppercase() in keys }
+                }
+            }
+        }
+        migratePausedCheckpointsForQuestionEdit(bank.id, original, edited)
         persist()
         return true
     }
@@ -1892,9 +1978,9 @@ object QuizRepository {
     fun endPracticeSession() = endPracticeAndRecord(advanceSequentialProgress = false)
 
     private fun endPracticeAndRecord(advanceSequentialProgress: Boolean) {
-        val bankId = activeCheckpointBank
+        val scope = activeCheckpointScope
         finishPracticeSessionIfNeeded(advanceSequentialProgress = advanceSequentialProgress)
-        if (bankId != null) practiceCheckpoints.remove(bankId)
+        if (scope != null) practiceCheckpoints.remove(scope)
         resetPracticeState()
         persist()
     }
@@ -5125,7 +5211,7 @@ object QuizRepository {
 
     private fun resetPracticeState(commitAssessments: Boolean = true) {
         if (commitAssessments) commitSelfAssessmentContributions()
-        activeCheckpointBank = null
+        activeCheckpointScope = null
         activeCheckpointId = null
         practiceQuestions = emptyList()
         practiceSourceLabel = "当前题库"
@@ -5474,6 +5560,7 @@ object QuizRepository {
 
     private fun sanitizeQuestion(question: Question): Question {
         val blankSanitized = MultiBlankSupport.sanitizeQuestion(question.withJudgeOptions())
+        if (blankSanitized.preserveEditedStem) return blankSanitized
         val cleanQuestion = stripEmbeddedAnswerBracket(blankSanitized.question, blankSanitized.answer)
         return if (cleanQuestion == blankSanitized.question) blankSanitized else blankSanitized.copy(question = cleanQuestion)
     }
@@ -6676,7 +6763,8 @@ object QuizRepository {
                 version = questionJson.optInt("version", 1),
                 reviewStatus = questionJson.optString("reviewStatus", "approved"),
                 aiConfidence = parseNullableFiniteDouble(questionJson, "aiConfidence"),
-                warnings = (parseStringArray(questionJson.optJSONArray("warnings")) + inkWarning).distinct()
+                warnings = (parseStringArray(questionJson.optJSONArray("warnings")) + inkWarning).distinct(),
+                preserveEditedStem = questionJson.optBoolean("preserveEditedStem", false)
             )
         )
     }
@@ -6890,6 +6978,7 @@ object QuizRepository {
         if (question.reviewStatus != "approved") questionJson.put("reviewStatus", question.reviewStatus)
         question.aiConfidence?.takeIf { it.isFinite() }?.let { questionJson.put("aiConfidence", it) }
         if (question.warnings.isNotEmpty()) questionJson.put("warnings", JSONArray(question.warnings))
+        if (question.preserveEditedStem) questionJson.put("preserveEditedStem", true)
         return questionJson
     }
     private fun registerBackupAsset(image: QuestionImage, assetMapping: MutableMap<String, BackupAsset>?, questionId: String): String? {
