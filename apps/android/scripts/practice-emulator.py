@@ -46,7 +46,7 @@ def chapter_entry():
     smoke.tap("Limits")
     smoke.locate("符合条件：1 题")
     smoke.screenshot("02-chapter")
-    smoke.tap("新开练习")
+    smoke.tap("新开章节练习")
     smoke.locate("Flow UI practice fixture", 3)
     smoke.screenshot("03-chapter-question")
     return "Found imported Limits chapter, started the real one-question session."

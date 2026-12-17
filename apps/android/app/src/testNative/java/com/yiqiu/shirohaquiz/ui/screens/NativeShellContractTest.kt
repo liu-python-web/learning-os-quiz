@@ -199,14 +199,14 @@ class NativeShellContractTest {
         ui.onNodeWithText("章节：共用章节").assertExists()
         ui.onNodeWithText("符合条件：1 题").assertExists()
 
-        click("新开练习")
+        click("新开章节练习")
         click("继续当前练习")
         assertEquals(other.id, QuizRepository.currentPracticeSourceBank()?.id)
         assertEquals(listOf("B"), QuizRepository.selectedAnswer)
         ui.onNodeWithContentDescription("返回").performSemanticsAction(SemanticsActions.OnClick)
         click("按章节练习")
         ui.onNodeWithText("符合条件：1 题").assertExists()
-        click("新开练习")
+        click("新开章节练习")
         click("确认新开练习")
         assertEquals(target.id, QuizRepository.currentPracticeSourceBank()?.id)
         assertEquals(listOf("old"), QuizRepository.studyRecords.single { it.bankId == other.id }

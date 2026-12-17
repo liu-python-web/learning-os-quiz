@@ -62,6 +62,7 @@ internal fun BankPracticeFilterDialog(
     val matching = if (type == null) chapterPool else chapterPool.filter { it.question.practiceTypeKey() == type }
     val recorded = QuizRepository.practiceRecordedQuestionIds(bank.id)
     val filtered = chapter != null || type != null
+    val startLabel = if (chapter != null) "新开章节练习" else "新开题型练习"
     val checkpoint = if (filtered) QuizRepository.practiceResumeInfo(bank.id, chapter, type) else null
     var confirmReplacement by rememberSaveable(bank.id) { mutableStateOf(false) }
     var resumeFailed by rememberSaveable(bank.id) { mutableStateOf(false) }
@@ -173,9 +174,9 @@ internal fun BankPracticeFilterDialog(
                     if (checkpoint != null || hasOtherPractice) confirmReplacement = true else start()
                 }
                 if (checkpoint?.canResume == true) {
-                    TextButton(enabled = matching.isNotEmpty(), onClick = newPractice) { Text("新开练习") }
+                    TextButton(enabled = matching.isNotEmpty(), onClick = newPractice) { Text(startLabel) }
                 } else {
-                    Button(enabled = filtered && matching.isNotEmpty(), onClick = newPractice) { Text("新开练习") }
+                    Button(enabled = filtered && matching.isNotEmpty(), onClick = newPractice) { Text(startLabel) }
                 }
             },
             dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
