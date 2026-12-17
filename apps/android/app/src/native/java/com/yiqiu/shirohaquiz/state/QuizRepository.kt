@@ -513,12 +513,17 @@ object QuizRepository {
     var examTypeScores by mutableStateOf(defaultExamTypeScores())
         private set
 
+    @Synchronized
     fun init(context: Context) {
         if (initialized) return
         runCatching { recoverPendingCloudRestore(context) }
             .onFailure { DiagnosticReport.record(DiagnosticEvent.LOCAL_DATA_RECOVERY_FAILED, failure = it) }
             .getOrThrow()
+        UpgradeGuard.run(context) { loadLocalStore(context) }
         initialized = true
+    }
+
+    private fun loadLocalStore(context: Context) {
         appContext = context.applicationContext
 
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -5236,6 +5241,7 @@ object QuizRepository {
     }
 
     fun clearAllLocalData(context: Context) {
+        UpgradeGuard.clear(context)
         appContext = context.applicationContext
         banks.clear()
         wrongBook.clear()

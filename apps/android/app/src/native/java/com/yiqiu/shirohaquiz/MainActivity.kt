@@ -37,6 +37,13 @@ class MainActivity : ComponentActivity() {
         Trace.beginSection("Flow:restoreLocalData")
         try {
             QuizRepository.init(applicationContext)
+        } catch (failure: Exception) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("暂时无法载入学习数据")
+                .setMessage("为避免覆盖原记录，已停止启动。请勿卸载或清除数据。检查可用空间后重新启动，若仍失败请保留原备份。")
+                .setCancelable(false)
+                .setPositiveButton("退出") { _, _ -> finishAndRemoveTask() }.show()
+            return
         } finally {
             Trace.endSection()
         }
