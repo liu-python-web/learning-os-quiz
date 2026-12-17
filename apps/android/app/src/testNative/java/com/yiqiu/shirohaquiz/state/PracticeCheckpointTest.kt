@@ -160,7 +160,7 @@ class PracticeCheckpointTest {
         assertEquals(listOf("synthetic-4"), repo.practiceQuestions.map { it.id })
         assertEquals(setOf("synthetic-0"), repo.practiceRecordedQuestionIds(bank.id)) // De-duplicated across sessions.
         val serialized = repo.encodePracticeCheckpoints()
-        assertEquals(5, org.json.JSONObject(serialized).getJSONObject(bank.id).getJSONArray("questions").length)
+        assertEquals(5, org.json.JSONObject(serialized).getJSONObject(bank.id).getJSONArray("questions").length())
         recreateRepository()
 
         assertTrue(repo.resumeBankPractice(bank.id, "第二章"))
