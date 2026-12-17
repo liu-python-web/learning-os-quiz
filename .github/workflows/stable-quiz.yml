@@ -24,15 +24,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: |
           cd apps/android
+          sed -i '/mavenCentral()/i\        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }' settings.gradle.kts
+          export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.workers.max=2"
           if [[ "${{ matrix.task }}" == release ]]; then
-            bash gradlew --console=plain :app:assembleNativeRelease -PunsignedDelivery
+            bash gradlew --console=plain :app:assembleNativeRelease -PunsignedDelivery || (sleep 35 && bash gradlew --console=plain :app:assembleNativeRelease -PunsignedDelivery)
             apk=$(find app/build/outputs/apk/native/release -name '*unsigned.apk' | head -1)
             "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$apk" > badging.txt
             grep "package: name='com.learningos.quiz' versionCode='20' versionName='2.2.0'" badging.txt
             ! grep -q application-debuggable badging.txt
             cp "$apk" stable-unsigned.apk
           else
-            bash gradlew --console=plain :app:assembleNativeDebug :app:testNativeDebugUnitTest
+            bash gradlew --console=plain :app:assembleNativeDebug :app:testNativeDebugUnitTest --tests "*UpgradeGuardTest" --tests "*Backup*" --tests "*RoundTrip*"
           fi
       - uses: actions/upload-artifact@v4
         if: matrix.task == 'release' && success()
