@@ -25,7 +25,7 @@ val nativeApplicationId = "com.learningos.quiz"
 val nativeVersionName = when {
     latexComparison != null -> "0.3.1-$latexComparison-test-builtin"
     noRatex -> "0.3.1-lite"
-    else -> "0.3.1"
+    else -> "2.2.0"
 }
 val nativeApplicationIdSuffix = when {
     latexComparison != null -> ".$latexComparison.test"
@@ -56,7 +56,7 @@ android {
             dimension = "variant"
             testInstrumentationRunner = "com.yiqiu.shirohaquiz.state.QuizRepositoryCloudRestoreSafetyInstrumentation"
             applicationId = nativeApplicationId
-            versionCode = 4
+            versionCode = 20
             buildConfigField("boolean", "MATH_RENDERING_ENABLED", (latexSource != "lite").toString())
             buildConfigField("boolean", "LATEX_COMPARISON_ENABLED", (latexComparison != null).toString())
             versionName = nativeVersionName
@@ -84,7 +84,7 @@ android {
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName(if (latexComparison != null) "debug" else "release")
+            signingConfig = if (project.hasProperty("unsignedDelivery") && !hasReleaseSigning && latexComparison == null) null else signingConfigs.getByName(if (latexComparison != null) "debug" else "release")
             isMinifyEnabled = true
             isShrinkResources = true
             // Only the RaTeX comparison package contains an Android native library.
@@ -142,10 +142,10 @@ android {
 
 androidComponents {
     onVariants(selector().withFlavor("variant" to "native").withBuildType("debug")) { variant ->
-        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug.features.motion.sidebyside")
+        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug.stable")
         variant.outputs.forEach {
-            it.versionName.set("2.1.2-side-by-side")
-            it.versionCode.set(19)
+            it.versionName.set("2.2.0-debug")
+            it.versionCode.set(20)
         }
     }
 
@@ -177,7 +177,7 @@ afterEvaluate {
         }
         tasks.named("preNativeReleaseBuild") {
             doFirst {
-                check(hasReleaseSigning) {
+                check(hasReleaseSigning || project.hasProperty("unsignedDelivery")) {
                     "Native Release requires signing properties. See docs/learning-os/android-delivery.md."
                 }
             }

@@ -1,0 +1,47 @@
+name: Stable Quiz
+on:
+  push:
+    branches: ['codex/learning-os-quiz-v2.2.0-stable']
+    paths: ['apps/android/**', '.github/workflows/stable-quiz.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [release, tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: |
+          cd apps/android
+          if [[ "${{ matrix.task }}" == release ]]; then
+            bash gradlew --console=plain :app:assembleNativeRelease -PunsignedDelivery
+            apk=$(find app/build/outputs/apk/native/release -name '*unsigned.apk' | head -1)
+            "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$apk" > badging.txt
+            grep "package: name='com.learningos.quiz' versionCode='20' versionName='2.2.0'" badging.txt
+            ! grep -q application-debuggable badging.txt
+            cp "$apk" stable-unsigned.apk
+          else
+            bash gradlew --console=plain :app:assembleNativeDebug :app:testNativeDebugUnitTest
+          fi
+      - uses: actions/upload-artifact@v4
+        if: matrix.task == 'release' && success()
+        with:
+          name: stable-unsigned
+          path: apps/android/stable-unsigned.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: matrix.task == 'tests' && always()
+        with:
+          name: test-results
+          path: apps/android/app/build/test-results/testNativeDebugUnitTest/*.xml
