@@ -285,6 +285,29 @@ class KnowledgeNotebook(context: Context) {
         changes.value += 1
     }
 
+    // Called only by the confirmed local full-restore transaction, after journal creation.
+    internal fun backupStorageValue(): String? = synchronized(Lock) {
+        prefs.getString("points", null)
+    }
+
+    internal fun replaceBackupStorageValue(encoded: String?): Boolean = synchronized(Lock) {
+        if (encoded != null) {
+            require(encoded.toByteArray(Charsets.UTF_8).size <= KnowledgeFormat.MaxFileBytes)
+            KnowledgeFormat.decode(encoded)
+        }
+        val previous = prefs.getString("points", null)
+        val editor = prefs.edit()
+        if (encoded == null) editor.remove("points") else editor.putString("points", encoded)
+        if (!editor.commit()) {
+            val rollback = prefs.edit()
+            if (previous == null) rollback.remove("points") else rollback.putString("points", previous)
+            rollback.commit()
+            return@synchronized false
+        }
+        changes.value += 1
+        true
+    }
+
     /** Historical AI suggestions use normalized subject/section/title keys. */
     fun add(points: List<KnowledgePoint>): Int = synchronized(Lock) {
         val old = read()

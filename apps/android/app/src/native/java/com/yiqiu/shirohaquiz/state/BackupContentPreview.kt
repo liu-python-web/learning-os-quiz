@@ -12,5 +12,7 @@ data class BackupContentPreview(
     val exportedBy: String?,
     val exportedAt: Long?,
     val assetCount: Int,
-    val slashedCount: Int = 0
+    val slashedCount: Int = 0,
+    val noteCount: Int? = null,
+    val checkpointCount: Int? = null
 )

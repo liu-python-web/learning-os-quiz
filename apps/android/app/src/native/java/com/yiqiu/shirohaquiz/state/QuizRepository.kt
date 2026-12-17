@@ -25,6 +25,10 @@ import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionImage
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.util.SafeZipReader
+import com.yiqiu.shirohaquiz.knowledge.KnowledgeFormat
+import com.yiqiu.shirohaquiz.knowledge.KnowledgeNotebook
+import com.yiqiu.shirohaquiz.knowledge.KnowledgePoint
+import com.yiqiu.shirohaquiz.ui.screens.PortableAppearance
 import com.yiqiu.shirohaquiz.security.AiApiKeyStore
 import com.yiqiu.shirohaquiz.security.AiKeyConfiguration
 import com.yiqiu.shirohaquiz.security.SecureSecretStore
@@ -1458,7 +1462,7 @@ object QuizRepository {
     }
 
 
-    // Checkpoints are device-local, not part of personal data imports or exports.
+    // Legacy and selected exports omit checkpoints; local full-data ZIP includes them.
     private fun practiceQuestionSignature(question: Question): Int = listOf(
         question.type.name, question.question, question.options, question.answer,
         question.blankAnswers, question.clozeItems
@@ -1657,9 +1661,14 @@ object QuizRepository {
             .apply()
     }
 
-    internal fun encodePracticeCheckpoints(): String = JSONObject().apply {
-        val bankIds = practiceCheckpoints.keys.mapTo(mutableSetOf()) { it.bankId }
-        practiceCheckpoints.forEach { (scope, saved) ->
+    internal fun encodePracticeCheckpoints(): String = checkpointJson(practiceCheckpoints).toString()
+
+    private fun checkpointJson(
+        checkpoints: Map<PracticeCheckpointScope, PracticeCheckpoint>,
+        assetMapping: MutableMap<String, BackupAsset>? = null
+    ): JSONObject = JSONObject().apply {
+        val bankIds = checkpoints.keys.mapTo(mutableSetOf()) { it.bankId }
+        checkpoints.forEach { (scope, saved) ->
             // Retain the legacy key for bank-wide sessions; don't let arbitrary imported IDs collide
             // with a different filter's storage key.
             var key = if (scope.filtered) "filter:" + saved.id else scope.bankId
@@ -1688,37 +1697,60 @@ object QuizRepository {
                 put("drafts", JSONObject().apply {
                     saved.drafts.forEach { (key, answer) -> put(key, JSONArray(answer)) }
                 })
-                put("results", studyQuestionResultsToJson(saved.results))
+                put("results", studyQuestionResultsToJson(saved.results, assetMapping))
                 put("sequentialKey", saved.sequentialKey)
                 put("sequentialStart", saved.sequentialStart)
                 put("sequentialNext", saved.sequentialNext)
                 put("sequentialRecite", saved.sequentialRecite)
             })
         }
-    }.toString()
+    }
 
     internal fun loadPracticeCheckpoints(json: String?) {
         practiceCheckpoints.clear()
         if (json.isNullOrBlank()) return
         val root = runCatching { JSONObject(json) }.reportDataReadFailure().getOrNull() ?: return
+        practiceCheckpoints.putAll(decodeCheckpoints(root, strict = false))
+    }
+
+    private fun decodeCheckpoints(root: JSONObject, strict: Boolean): Map<PracticeCheckpointScope, PracticeCheckpoint> {
+        val decoded = linkedMapOf<PracticeCheckpointScope, PracticeCheckpoint>()
+        val ids = mutableSetOf<String>()
         root.keys().forEach { key ->
-            runCatching {
+            val entry = runCatching {
                 val item = root.getJSONObject(key)
                 val chapter = if (item.has("chapter") && !item.isNull("chapter")) item.getString("chapter") else null
                 val type = if (item.has("type") && !item.isNull("type")) item.getString("type") else null
                 val scope = PracticeCheckpointScope(
                     if (chapter != null || type != null) item.getString("bankId") else key, chapter, type
                 )
-                val questions = parseOrderedStringArray(item.getJSONArray("questions"))
+                val questionRows = item.getJSONArray("questions")
+                val questions = parseOrderedStringArray(questionRows)
                 val signatures = item.getJSONArray("signatures")
                 val id = item.getString("id")
-                if (questions.isEmpty() || questions.size != signatures.length() ||
-                    questions.any(String::isBlank) || questions.toSet().size != questions.size || id.isBlank() ||
-                    scope.bankId.isBlank()
-                ) return@forEach
+                require(questions.isNotEmpty() && questions.size == signatures.length() &&
+                    questions.none(String::isBlank) && questions.toSet().size == questions.size &&
+                    id.isNotBlank() && scope.bankId.isNotBlank()) { "保存的练习进度不完整" }
                 val drafts = item.optJSONObject("drafts") ?: JSONObject()
+                val results = item.optJSONArray("results") ?: JSONArray()
+                val parsedResults = parseStudyQuestionResults(results)
+                if (strict) {
+                    require(questionRows.length() == questions.size && scope !in decoded && ids.add(id)) { "练习进度重复或损坏" }
+                    validateBackupFields(item, strings = listOf("id", "chapter", "type", "source", "scope", "mode", "sequentialKey"),
+                        integers = listOf("index", "elapsed", "savedAt", "seed", "groupSize", "groupStart", "sequentialStart", "sequentialNext"),
+                        booleans = listOf("recite", "shuffle", "groupSubmitted", "sequentialRecite"))
+                    require((0 until signatures.length()).all { signatures.opt(it) is Int || signatures.opt(it) is Long })
+                    require(!item.has("drafts") || item.optJSONObject("drafts") != null)
+                    require(!item.has("results") || item.optJSONArray("results") != null)
+                    require(parsedResults.size == results.length())
+                    for (i in 0 until results.length()) validateBackupQuestion(results.getJSONObject(i).getJSONObject("question"))
+                    drafts.keys().forEach { draft ->
+                        val cells = drafts.getJSONArray(draft)
+                        require((0 until cells.length()).all { cells.opt(it) is String })
+                    }
+                }
                 fun optionalIndex(key: String): Int? = item.optInt(key, -1).takeIf { it >= 0 }
-                practiceCheckpoints[scope] = PracticeCheckpoint(
+                scope to PracticeCheckpoint(
                     id = id,
                     questionIds = questions,
                     questionSignatures = List(signatures.length()) { signatures.getInt(it) },
@@ -1737,14 +1769,17 @@ object QuizRepository {
                     drafts = drafts.keys().asSequence().associateWith {
                         parseOrderedStringArray(drafts.optJSONArray(it))
                     },
-                    results = parseStudyQuestionResults(item.optJSONArray("results")),
+                    results = parsedResults,
                     sequentialKey = item.optString("sequentialKey").ifBlank { null },
                     sequentialStart = optionalIndex("sequentialStart"),
                     sequentialNext = optionalIndex("sequentialNext"),
                     sequentialRecite = item.optBoolean("sequentialRecite")
                 )
-            }.reportDataReadFailure()
+            }
+            val (scope, value) = if (strict) entry.getOrThrow() else entry.reportDataReadFailure().getOrNull() ?: return@forEach
+            decoded[scope] = value
         }
+        return decoded
     }
 
     private fun practiceHistoryKey(bankId: String, questionId: String): String = "$bankId#$questionId"
@@ -3362,6 +3397,27 @@ object QuizRepository {
         )
     }
 
+    /** Capture immutable content on the UI thread; archive and verify that snapshot on IO. */
+    internal fun prepareLocalFullBackupZip(): () -> ByteArray {
+        val context = requireNotNull(appContext)
+        capturePracticeCheckpoint()
+        val content = currentBackupContent().copy(local = LocalLearningData(
+            practiceCheckpoints.toMap(), practiceSequentialProgress.toMap(),
+            practiceReciteSequentialProgress.toMap(), KnowledgeNotebook(context).read(),
+            PortableAppearance.capture(context).toString()
+        ))
+        return {
+            val archive = buildBackupZip(
+                "shiroha_quiz_full_backup", content.banks, true, true, true, true, localSnapshot = content
+            )
+            // Never hand out an archive the receiving version would refuse to parse.
+            val validated = readValidatedBackup(archive).preview
+            check(validated.noteCount == content.local?.notes?.size &&
+                validated.checkpointCount == content.local?.checkpoints?.size)
+            archive
+        }
+    }
+
     /** Throws IllegalArgumentException for unsafe, unsupported or lossy input; has no side effects. */
     fun previewBackupBytes(bytes: ByteArray): BackupContentPreview = readValidatedBackup(bytes).preview
 
@@ -3373,13 +3429,20 @@ object QuizRepository {
         val previous = currentBackupContent()
         val restorePracticeMetadata = capturePracticeRestoreMetadata()
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val previousPreferences = contentPreferenceKeys.associateWith { key -> prefs.getString(key, null) }
+        val previousPreferences = contentPreferenceKeys.associateWith { key -> prefs.getString(key, null) }.toMutableMap()
         val safetyDir = File(context.noBackupFilesDir, "cloud_restore_safety")
         val pending = File(safetyDir, "pending.json")
         val assetDir = File(context.filesDir, "question_assets/cloud_restore_${UUID.randomUUID()}")
         var journalWritten = false
         var persistenceAttempted = false
         try {
+            if (incoming.content.local != null) {
+                localProgressKeys.forEach { key -> previousPreferences[key] = prefs.getString(key, null) }
+                previousPreferences[ROLLBACK_NOTE_KEY] = KnowledgeNotebook(context).backupStorageValue()
+                if (incoming.content.local.appearance != null) {
+                    previousPreferences[ROLLBACK_APPEARANCE_KEY] = PortableAppearance.capture(context).toString()
+                }
+            }
             check(!pending.exists()) { "存在未完成恢复，请重启应用完成本地回滚" }
             check(safetyDir.isDirectory || safetyDir.mkdirs()) { "无法创建安全备份目录" }
             // Unlike the append importer, verify that the safety ZIP itself loses nothing.
@@ -3428,13 +3491,25 @@ object QuizRepository {
             check(writeContentPreferences(context, replacementPreferences)) { "内容持久化失败" }
             // All observable content/session changes abort together if publishing fails.
             Snapshot.withMutableSnapshot {
+                resetPracticeState(commitAssessments = false)
                 publishBackupContent(replacement)
-                resetPracticeState()
+                replacement.local?.let { local ->
+                    practiceCheckpoints.clear()
+                    practiceCheckpoints.putAll(local.checkpoints)
+                    practiceSequentialProgress.clear()
+                    practiceSequentialProgress.putAll(local.sequential)
+                    practiceReciteSequentialProgress.clear()
+                    practiceReciteSequentialProgress.putAll(local.recite)
+                    if (local.appearance != null) publishPortablePreferences(context)
+                }
                 resetExam()
                 check(pending.delete()) { "无法完成恢复事务日志" }
             }
             return "已覆盖恢复 ${replacement.banks.size} 个题库、${replacement.wrong.size} 条错题、" +
-                "${replacement.favorites.size} 条收藏、${replacement.records.size} 条记录；本机设置与密钥保持不变。"
+                "${replacement.favorites.size} 条收藏、${replacement.records.size} 条记录" +
+                (replacement.local?.let { "、${it.notes.size} 条知识点笔记、${it.checkpoints.size} 个未完成练习" } ?: "") +
+                if (replacement.local?.appearance != null) "；已恢复可迁移的外观与练习设置，账号凭据与密钥保持不变。"
+                else "；本机设置与密钥保持不变。"
         } catch (failure: Exception) {
             DiagnosticReport.record(DiagnosticEvent.LOCAL_DATA_RECOVERY_FAILED, failure = failure)
             restorePracticeMetadata()
@@ -3462,13 +3537,28 @@ object QuizRepository {
         KEY_FAVORITE_QUESTIONS, KEY_STUDY_RECORDS
     )
 
+    private val localProgressKeys = listOf(KEY_PRACTICE_CHECKPOINTS,
+        KEY_PRACTICE_SEQUENTIAL_PROGRESS, KEY_PRACTICE_RECITE_SEQUENTIAL_PROGRESS)
+    private const val ROLLBACK_NOTE_KEY = "localLearningNotebook"
+    private const val ROLLBACK_APPEARANCE_KEY = "localLearningAppearance"
+    private const val LOCAL_LEARNING_KEY = "localLearning"
+
+    private data class LocalLearningData(
+        val checkpoints: Map<PracticeCheckpointScope, PracticeCheckpoint>,
+        val sequential: Map<String, Int>,
+        val recite: Map<String, Int>,
+        val notes: List<KnowledgePoint>,
+        val appearance: String?
+    )
+
     private data class BackupContent(
         val banks: List<QuizBank>,
         val wrong: List<WrongQuestionEntry>,
         val favorites: List<FavoriteQuestionEntry>,
         val records: List<StudyRecord>,
         val slashed: List<SlashedQuestionEntry>,
-        val activeBankId: String?
+        val activeBankId: String?,
+        val local: LocalLearningData? = null
     )
 
     private data class ValidatedBackup(
@@ -3502,19 +3592,31 @@ object QuizRepository {
 
     private fun contentPreferences(content: BackupContent): Map<String, String?> = linkedMapOf(
         KEY_BANKS to banksToJson(content.banks), KEY_ACTIVE_BANK_ID to content.activeBankId,
-        KEY_WRONG_BOOK to wrongBookToJson(content.wrong),
+        KEY_WRONG_BOOK to wrongBookToJson(content.wrong, includePendingSelfAssessments = content.local != null),
         KEY_SLASHED_QUESTIONS to slashedQuestionsToJson(content.slashed),
         KEY_FAVORITE_QUESTIONS to favoriteQuestionsToJson(content.favorites),
         KEY_STUDY_RECORDS to studyRecordsToJson(content.records)
-    )
+    ).apply {
+        content.local?.let { local ->
+            put(KEY_PRACTICE_CHECKPOINTS, checkpointJson(local.checkpoints).toString())
+            put(KEY_PRACTICE_SEQUENTIAL_PROGRESS, sequentialProgressToJson(local.sequential))
+            put(KEY_PRACTICE_RECITE_SEQUENTIAL_PROGRESS, sequentialProgressToJson(local.recite))
+            put(ROLLBACK_NOTE_KEY, KnowledgeFormat.encode(local.notes))
+            local.appearance?.let { put(ROLLBACK_APPEARANCE_KEY, it) }
+        }
+    }
 
     private fun writeContentPreferences(context: Context, values: Map<String, String?>): Boolean {
         val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-        contentPreferenceKeys.forEach { key ->
+        (contentPreferenceKeys + localProgressKeys).filter(values::containsKey).forEach { key ->
             val value = values[key]
             if (value == null) editor.remove(key) else editor.putString(key, value)
         }
-        return editor.commit()
+        if (!editor.commit()) return false
+        if (values.containsKey(ROLLBACK_NOTE_KEY) &&
+            !KnowledgeNotebook(context).replaceBackupStorageValue(values[ROLLBACK_NOTE_KEY])) return false
+        values[ROLLBACK_APPEARANCE_KEY]?.let { PortableAppearance.apply(context, PortableAppearance.parse(JSONObject(it))) }
+        return true
     }
 
     private fun publishBackupContent(content: BackupContent) {
@@ -3536,12 +3638,13 @@ object QuizRepository {
         if (!pending.exists()) return
         val root = strictBackupJson(pending.readBytes(), BACKUP_TOTAL_LIMIT) as? JSONObject
             ?: error("Invalid cloud restore rollback journal")
-        check(root.length() == contentPreferenceKeys.size + 1 && contentPreferenceKeys.all(root::has)) {
-            "Incomplete cloud restore rollback journal"
-        }
+        val available = contentPreferenceKeys + localProgressKeys + ROLLBACK_NOTE_KEY + ROLLBACK_APPEARANCE_KEY
+        check(contentPreferenceKeys.all(root::has) && root.keys().asSequence().all {
+            it == "restoreAssetDirectory" || it in available
+        }) { "Incomplete cloud restore rollback journal" }
         val assetName = root.getString("restoreAssetDirectory")
         check(assetName.matches(Regex("cloud_restore_[0-9a-fA-F-]{36}"))) { "Invalid rollback asset directory" }
-        val values = contentPreferenceKeys.associateWith { key ->
+        val values = available.filter(root::has).associateWith { key ->
             check(root.isNull(key) || root.get(key) is String) { "Invalid rollback preference" }
             if (root.isNull(key)) null else root.getString(key)
         }
@@ -3869,7 +3972,8 @@ object QuizRepository {
             val repairedBanks = parsedBanks.map { repairs.getValue(it.id).bank }
             require(sanitizeSlashedEntries(repairedSlashed, repairedBanks).size == slashed.size) { "Slashed state would be discarded" }
             val content = BackupContent(repairedBanks, repairedWrong, repairedFavorites, repairedRecords, repairedSlashed,
-                root.optString("activeBankId").takeIf { it in bankIds } ?: repairedBanks.firstOrNull()?.id)
+                root.optString("activeBankId").takeIf { it in bankIds } ?: repairedBanks.firstOrNull()?.id,
+                readLocalLearningData(root))
             val assets = entries.filterKeys { it.startsWith("assets/") }
             contentQuestions(content).forEach { validateBackupQuestionAssets(it, assets) }
             val sourceVersion = listOf("schemaVersion", "version").firstOrNull { root.has(it) && !root.isNull(it) }
@@ -3880,12 +3984,41 @@ object QuizRepository {
                 sourceVersion = sourceVersion, sourceKind = root.optString("kind").ifBlank { "unversioned_content" },
                 exportedBy = root.optString("exportedBy").ifBlank { null },
                 exportedAt = parseBackupTimeMillis(root.opt("exportedAt")), assetCount = assets.size,
-                slashedCount = content.slashed.size
+                slashedCount = content.slashed.size,
+                noteCount = content.local?.notes?.size,
+                checkpointCount = content.local?.checkpoints?.size
             ))
         } catch (failure: Exception) {
             if (failure is IllegalArgumentException) throw failure
             throw IllegalArgumentException("Backup validation failed: ${failure.message}", failure)
         }
+    }
+
+    private fun readLocalLearningData(root: JSONObject): LocalLearningData? {
+        if (!root.has(LOCAL_LEARNING_KEY)) return null
+        require(root.optString("kind") == "shiroha_quiz_full_backup") { "完整学习数据须从完整备份恢复" }
+        val local = root.getJSONObject(LOCAL_LEARNING_KEY)
+        require(local.opt("version") == 1 && local.keys().asSequence().all {
+            it in setOf("version", "notebook", "checkpoints", "sequential", "recite", "appearance")
+        }) { "不支持此学习数据备份版本" }
+        val notebook = local.getJSONObject("notebook")
+        require(notebook.opt("notebook") == 2) { "备份笔记格式不支持" }
+        val encoded = notebook.toString()
+        require(encoded.toByteArray(Charsets.UTF_8).size <= KnowledgeFormat.MaxFileBytes)
+        val notes = KnowledgeFormat.decode(encoded)
+        fun progress(name: String): Map<String, Int> {
+            val rows = local.getJSONObject(name)
+            return rows.keys().asSequence().associateWith { key ->
+                val index = rows.get(key)
+                require(key.isNotBlank() && index is Int && index >= 0) { "续练进度无效" }
+                index
+            }
+        }
+        val appearance = if (local.has("appearance")) {
+            local.getJSONObject("appearance").also { PortableAppearance.parse(it) }.toString()
+        } else null
+        return LocalLearningData(decodeCheckpoints(local.getJSONObject("checkpoints"), strict = true),
+            progress("sequential"), progress("recite"), notes, appearance)
     }
 
     private fun optionalBackupArray(root: JSONObject, key: String): JSONArray {
@@ -4184,6 +4317,7 @@ object QuizRepository {
         content.wrong.forEach { add(it.question) }
         content.favorites.forEach { add(it.question) }
         content.records.forEach { record -> record.questionResults.forEach { add(it.question) } }
+        content.local?.checkpoints?.values?.forEach { saved -> saved.results.forEach { add(it.question) } }
     }
 
     private fun validateBackupQuestionAssets(question: Question, assets: Map<String, ByteArray>) {
@@ -4280,6 +4414,9 @@ object QuizRepository {
             favorites = content.favorites.map { it.copy(question = install(it.question)) },
             records = content.records.map { record -> record.copy(questionResults = record.questionResults.map {
                 it.copy(question = install(it.question))
+            }) },
+            local = content.local?.let { local -> local.copy(checkpoints = local.checkpoints.mapValues { (_, checkpoint) ->
+                checkpoint.copy(results = checkpoint.results.map { it.copy(question = install(it.question)) })
             }) }
         )
     }
@@ -4438,7 +4575,8 @@ object QuizRepository {
         includeWrongBook: Boolean,
         includeSlashedQuestions: Boolean,
         includeFavorites: Boolean,
-        includeStudyRecords: Boolean
+        includeStudyRecords: Boolean,
+        localSnapshot: BackupContent? = null
     ): ByteArray {
         val assetMapping = mutableMapOf<String, BackupAsset>()
         val root = buildBackupJson(
@@ -4448,7 +4586,8 @@ object QuizRepository {
             includeSlashedQuestions = includeSlashedQuestions,
             includeFavorites = includeFavorites,
             includeStudyRecords = includeStudyRecords,
-            assetMapping = assetMapping
+            assetMapping = assetMapping,
+            localSnapshot = localSnapshot
         )
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->
@@ -4476,7 +4615,8 @@ object QuizRepository {
         includeSlashedQuestions: Boolean,
         includeFavorites: Boolean,
         includeStudyRecords: Boolean,
-        assetMapping: MutableMap<String, BackupAsset>?
+        assetMapping: MutableMap<String, BackupAsset>?,
+        localSnapshot: BackupContent? = null
     ): JSONObject {
         val root = JSONObject()
         root.put("app", "Shiroha Quiz")
@@ -4486,12 +4626,20 @@ object QuizRepository {
         root.put("crossPlatformSchemaVersion", 1)
         root.put("exportedBy", "native")
         root.put("exportedAt", System.currentTimeMillis())
-        root.put("activeBankId", activeBankId)
+        root.put("activeBankId", if (localSnapshot != null) localSnapshot.activeBankId else activeBankId)
         root.put("banks", JSONArray(banksToJson(selectedBanks, assetMapping)))
-        if (includeWrongBook) root.put("wrongBook", JSONArray(wrongBookToJson(wrongBook, assetMapping)))
-        if (includeSlashedQuestions) root.put("slashedQuestions", JSONArray(slashedQuestionsToJson(slashedQuestions)))
-        if (includeFavorites) root.put("favoriteQuestions", JSONArray(favoriteQuestionsToJson(favoriteQuestions, assetMapping)))
-        if (includeStudyRecords) root.put("studyRecords", JSONArray(studyRecordsToJson(studyRecords, assetMapping)))
+        if (includeWrongBook) root.put("wrongBook", JSONArray(wrongBookToJson(localSnapshot?.wrong ?: wrongBook, assetMapping, includePendingSelfAssessments = localSnapshot != null)))
+        if (includeSlashedQuestions) root.put("slashedQuestions", JSONArray(slashedQuestionsToJson(localSnapshot?.slashed ?: slashedQuestions)))
+        if (includeFavorites) root.put("favoriteQuestions", JSONArray(favoriteQuestionsToJson(localSnapshot?.favorites ?: favoriteQuestions, assetMapping)))
+        if (includeStudyRecords) root.put("studyRecords", JSONArray(studyRecordsToJson(localSnapshot?.records ?: studyRecords, assetMapping)))
+        localSnapshot?.local?.let { local ->
+            root.put(LOCAL_LEARNING_KEY, JSONObject().put("version", 1)
+                .put("notebook", JSONObject(KnowledgeFormat.encode(local.notes)))
+                .put("sequential", JSONObject(sequentialProgressToJson(local.sequential)))
+                .put("recite", JSONObject(sequentialProgressToJson(local.recite)))
+                .put("checkpoints", checkpointJson(local.checkpoints, assetMapping))
+                .apply { local.appearance?.let { put("appearance", JSONObject(it)) } })
+        }
         return root
     }
 
@@ -4546,7 +4694,6 @@ object QuizRepository {
         val text = rawText.trim()
         if (text.isBlank()) return "导入失败：文件内容为空。"
 
-        val assetDir = File(context.filesDir, "question_assets/backup_${UUID.randomUUID()}").apply { mkdirs() }
         val root = runCatching {
             if (text.startsWith("[")) {
                 val array = JSONArray(text)
@@ -4566,6 +4713,8 @@ object QuizRepository {
             return "导入失败：不是有效的 JSON / ZIP 备份文件。"
         }
 
+        if (root.has(LOCAL_LEARNING_KEY)) return "导入失败：这是完整学习备份，请使用「从本地完整备份恢复」。"
+        val assetDir = File(context.filesDir, "question_assets/backup_${UUID.randomUUID()}").apply { mkdirs() }
         val preview = runCatching { parseStandaloneJsonPreview(text) }
             .getOrElse { failure ->
                 DiagnosticReport.record(DiagnosticEvent.BACKUP_JSON_INVALID, fileType, failure)
@@ -6178,6 +6327,70 @@ object QuizRepository {
         runCatching { persistPreferences(context) }
             .onFailure { DiagnosticReport.record(DiagnosticEvent.LOCAL_DATA_WRITE_FAILED, failure = it) }
             .getOrThrow()
+    }
+
+    /** Reflect validated portable prefs in Compose state; no persistence or content mutation. */
+    internal fun publishPortablePreferences(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        practiceNextRequiresResult = prefs.getBoolean(KEY_PRACTICE_NEXT_REQUIRES_RESULT, false)
+        rememberPracticeSettingsEnabled = prefs.getBoolean(KEY_REMEMBER_PRACTICE_SETTINGS, true)
+        swipeNavigationEnabled = prefs.getBoolean(KEY_SWIPE_NAVIGATION_ENABLED, true)
+        practiceAutoSubmitEnabled = prefs.getBoolean(KEY_PRACTICE_AUTO_SUBMIT_ENABLED, true)
+        practiceAutoNextEnabled = prefs.getBoolean(KEY_PRACTICE_AUTO_NEXT_ENABLED, false)
+        practiceBatchAutoNextEnabled = prefs.getBoolean(KEY_PRACTICE_BATCH_AUTO_NEXT_ENABLED, false)
+        practiceInlineAnswerSettingsEnabled = prefs.getBoolean(KEY_PRACTICE_INLINE_ANSWER_SETTINGS_ENABLED, false)
+        practiceReciteModeEnabled = prefs.getBoolean(KEY_PRACTICE_RECITE_MODE_ENABLED, false)
+        practiceSlashEnabled = prefs.getBoolean(KEY_PRACTICE_SLASH_ENABLED, false)
+        practiceQuickEditEnabled = prefs.getBoolean(KEY_PRACTICE_QUICK_EDIT_ENABLED, false)
+        practiceOptionShuffleEnabled = prefs.getBoolean(KEY_PRACTICE_OPTION_SHUFFLE_ENABLED, false)
+        practicePreferUnseenEnabled = prefs.getBoolean(KEY_PRACTICE_PREFER_UNSEEN_ENABLED, false)
+        examAutoNextEnabled = prefs.getBoolean(KEY_EXAM_AUTO_NEXT_ENABLED, false)
+        examOptionShuffleEnabled = prefs.getBoolean(KEY_EXAM_OPTION_SHUFFLE_ENABLED, false)
+        wrongBookSmartReviewEnabled = prefs.getBoolean(KEY_WRONG_BOOK_SMART_REVIEW_ENABLED, false)
+        wrongBookScopeMode = normalizeWrongBookScopeMode(
+            prefs.getString(KEY_WRONG_BOOK_SCOPE_MODE, WRONG_BOOK_SCOPE_ALL_BANKS) ?: WRONG_BOOK_SCOPE_ALL_BANKS
+        )
+        wrongBookAdvancedReviewSettingsEnabled = prefs.getBoolean(
+            KEY_WRONG_BOOK_ADVANCED_REVIEW_SETTINGS_ENABLED,
+            true
+        )
+        rememberWrongBookStateEnabled = prefs.getBoolean(KEY_REMEMBER_WRONG_BOOK_STATE, false)
+        preferredPracticeQuestionCountMode = normalizePracticeCountMode(
+            prefs.getString(KEY_PRACTICE_PREFERRED_COUNT_MODE, "custom") ?: "custom"
+        )
+        preferredPracticeCustomQuestionCount = prefs.getInt(KEY_PRACTICE_PREFERRED_CUSTOM_COUNT, 20).coerceAtLeast(1)
+        preferredPracticeOrderMode = normalizePracticeOrderMode(
+            prefs.getString(KEY_PRACTICE_PREFERRED_ORDER_MODE, "random") ?: "random"
+        )
+        preferredPracticeTypeNames = prefs.getString(KEY_PRACTICE_PREFERRED_TYPE_NAMES, "") ?: ""
+        preferredPracticeMode = normalizePracticeMode(
+            prefs.getString(KEY_PRACTICE_PREFERRED_MODE, PRACTICE_MODE_INSTANT) ?: PRACTICE_MODE_INSTANT
+        )
+        preferredPracticeBatchSizeMode = normalizePracticeBatchSizeMode(
+            prefs.getString(KEY_PRACTICE_PREFERRED_BATCH_SIZE_MODE, "10") ?: "10"
+        )
+        preferredPracticeBatchCustomSize = prefs.getInt(KEY_PRACTICE_PREFERRED_BATCH_CUSTOM_SIZE, 10).coerceAtLeast(1)
+        rememberExamSettingsEnabled = prefs.getBoolean(KEY_REMEMBER_EXAM_SETTINGS, true)
+        preferredExamQuestionCountMode = normalizeExamCountMode(
+            prefs.getString(KEY_EXAM_PREFERRED_COUNT_MODE, "100") ?: "100"
+        )
+        preferredExamCustomQuestionCount = prefs.getInt(KEY_EXAM_PREFERRED_CUSTOM_COUNT, 20).coerceAtLeast(1)
+        preferredExamDurationMinutes = prefs.getInt(KEY_EXAM_PREFERRED_DURATION_MINUTES, 30).coerceIn(1, 999)
+        preferredExamGroupMode = normalizeExamGroupMode(
+            prefs.getString(KEY_EXAM_PREFERRED_GROUP_MODE, "random") ?: "random"
+        )
+        preferredExamTypeCountsText = prefs.getString(KEY_EXAM_PREFERRED_TYPE_COUNTS, "") ?: ""
+        preferredExamTypeScoresText = prefs.getString(KEY_EXAM_PREFERRED_TYPE_SCORES, "") ?: ""
+        startupSplashEnabled = prefs.getBoolean(KEY_STARTUP_SPLASH_ENABLED, true)
+        darkThemeEnabled = prefs.getBoolean(KEY_DARK_THEME_ENABLED, false)
+        cardAnimationEnabled = prefs.getBoolean(KEY_CARD_ANIMATION_ENABLED, true)
+        customThemeAccentHex = prefs.getString(KEY_CUSTOM_THEME_ACCENT, null)?.let(::normalizeThemeAccentHex)
+        val preferredAccent = prefs.getString(KEY_THEME_ACCENT, null)
+        themeAccent = ThemeAccent.entries.firstOrNull {
+            it.name == preferredAccent && (it != ThemeAccent.CUSTOM || customThemeAccentHex != null)
+        } ?: ThemeAccent.BRAND
+        questionFontSizeMode = normalizeReadingSizeMode(prefs.getString(KEY_QUESTION_FONT_SIZE_MODE, "standard"))
+        optionFontSizeMode = normalizeReadingSizeMode(prefs.getString(KEY_OPTION_FONT_SIZE_MODE, "standard"))
     }
 
     private fun persistPreferences(context: Context) {

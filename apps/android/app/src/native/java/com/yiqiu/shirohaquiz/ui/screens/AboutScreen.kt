@@ -57,7 +57,6 @@ fun AboutScreen(
             title = "关于 Learning OS Quiz",
             subtitle = "版本 ${BuildConfig.VERSION_NAME}"
         )
-        AppUpdateCard()
 
         GlassCard {
             Text(

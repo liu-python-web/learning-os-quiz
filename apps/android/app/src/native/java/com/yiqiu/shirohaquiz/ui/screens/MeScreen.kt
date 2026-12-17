@@ -218,6 +218,8 @@ fun DataManagementScreen(
     val context = LocalContext.current
     var statusText by remember { mutableStateOf<String?>(null) }
     var pendingExportBytes by remember { mutableStateOf<ByteArray?>(null) }
+    val restoreScope = rememberCoroutineScope()
+    var exportBusy by remember { mutableStateOf(false) }
     var showBankExportDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
     var selectedBankIds by remember { mutableStateOf(QuizRepository.banks.map { it.id }.toSet()) }
@@ -226,14 +228,17 @@ fun DataManagementScreen(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         val bytes = pendingExportBytes
-        if (uri != null && bytes != null) {
-            val ok = writeBytesToUri(context, uri, bytes)
-            statusText = if (ok) "已导出 ZIP 备份到所选位置。" else "导出失败：无法写入文件。"
-        }
         pendingExportBytes = null
+        if (uri != null && bytes != null) restoreScope.launch {
+            exportBusy = true
+            val ok = withContext(Dispatchers.IO) { writeBytesToUri(context, uri, bytes) }
+            statusText = if (ok) "已导出 ZIP 备份到所选位置。" else "导出失败：无法写入文件。"
+            exportBusy = false
+        } else {
+            statusText = "已取消导出。"
+        }
     }
 
-    val restoreScope = rememberCoroutineScope()
     var restoreBusy by remember { mutableStateOf(false) }
     var restoreRequest by remember {
         mutableStateOf<Pair<ByteArray, com.yiqiu.shirohaquiz.state.BackupContentPreview>?>(null)
@@ -321,12 +326,25 @@ fun DataManagementScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DataActionTile(
                     icon = Icons.Rounded.Save,
-                    title = "导出全部",
-                    desc = "完整备份",
+                    title = "导出全部数据",
+                    desc = if (exportBusy) "正在准备…" else "迁移学习资料与设置",
                     modifier = Modifier.weight(1f),
                     onClick = {
-                        pendingExportBytes = QuizRepository.exportFullBackupZip()
-                        createDocumentLauncher.launch("shiroha_full_backup_${backupTimeStamp()}.zip")
+                        if (!exportBusy && !restoreBusy) restoreScope.launch {
+                            exportBusy = true
+                            statusText = "正在准备完整备份…"
+                            val prepared = runCatching {
+                                val build = QuizRepository.prepareLocalFullBackupZip()
+                                withContext(Dispatchers.IO) { build() }
+                            }
+                            exportBusy = false
+                            prepared.onSuccess { bytes ->
+                                pendingExportBytes = bytes
+                                createDocumentLauncher.launch("LearningOS_全部数据_${backupTimeStamp()}.zip")
+                            }.onFailure {
+                                statusText = "导出失败：备份超限或含无法完整读取的数据或素材。未修改本机数据。"
+                            }
+                        }
                     }
                 )
                 DataActionTile(
@@ -339,7 +357,11 @@ fun DataManagementScreen(
                 )
             }
 
-            TextButton(enabled = !restoreBusy, onClick = { restorePicker.launch(arrayOf("application/zip", "*/*")) }) {
+            Text("ZIP 含笔记与学习历史，只分享给你信任的人。不会包含 API 密钥或账号凭据。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 10.dp))
+
+            TextButton(enabled = !restoreBusy && !exportBusy, onClick = { restorePicker.launch(arrayOf("application/zip", "*/*")) }) {
                 Text(if (restoreBusy) "正在检查完整备份…" else "从本地完整备份恢复")
             }
 
@@ -359,7 +381,9 @@ fun DataManagementScreen(
     restoreRequest?.let { (bytes, preview) ->
         AlertDialog(onDismissRequest = { restoreRequest = null }, title = { Text("用备份覆盖本机学习数据？") },
             text = { Text("将恢复 ${preview.bankCount} 库、${preview.questionCount} 题、${preview.assetCount} 个素材，" +
-                "以及 ${preview.wrongCount} 条错题、${preview.favoriteCount} 条收藏、${preview.recordCount} 条记录。请先导出当前数据。") },
+                "以及 ${preview.wrongCount} 条错题、${preview.favoriteCount} 条收藏、${preview.recordCount} 条记录" +
+                (preview.noteCount?.let { "、$it 条知识点笔记、${preview.checkpointCount ?: 0} 个未完成练习，并恢复归档中可迁移的外观和练习设置" } ?: "") +
+                "。此操作不是合并，请先导出当前数据。") },
             confirmButton = { TextButton(onClick = {
                 restoreRequest = null
                 statusText = QuizRepository.replaceContentFromBackupBytes(bytes)

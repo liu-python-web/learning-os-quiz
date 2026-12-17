@@ -142,9 +142,9 @@ android {
 
 androidComponents {
     onVariants(selector().withFlavor("variant" to "native").withBuildType("debug")) { variant ->
-        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug.features.motion")
+        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.debug.features.motion.sidebyside")
         variant.outputs.forEach {
-            it.versionName.set("2.1.2-flow-practice")
+            it.versionName.set("2.1.2-side-by-side")
             it.versionCode.set(19)
         }
     }
