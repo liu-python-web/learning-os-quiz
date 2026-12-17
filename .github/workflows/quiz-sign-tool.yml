@@ -1,0 +1,28 @@
+name: Build offline signing helper
+on:
+  push:
+    branches: ['codex/learning-os-quiz-v2.2.0-stable']
+    paths: ['tools/sign-quiz/**', '.github/workflows/quiz-sign-tool.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - run: |
+          cd tools/sign-quiz
+          curl -fLsS --retry 3 https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.5.2/apksig-8.5.2.jar -o apksig.jar
+          javac -cp apksig.jar SignQuiz.java
+          sha256sum apksig.jar SignQuiz.class
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-signing-helper
+          path: tools/sign-quiz/
+          retention-days: 3
