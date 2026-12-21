@@ -73,6 +73,8 @@ internal object PortableAppearance {
     private val stringSpecials = typeMaps + setOf("practice_preferred_type_names", "custom_theme_accent")
     private val slotNames = WallpaperSlot.entries.map { it.token }.toSet()
     private val lensOptions = linkedMapOf(
+        "nightMode" to ("manual" to setOf("manual", "system")),
+        "black" to ("off" to setOf("off", "on")),
         "lens" to ("1" to setOf("0", "1", "2")),
         "dock" to ("float" to setOf("float", "fixed")),
         "transition" to ("fade" to setOf("fade", "slide"))

@@ -19,6 +19,28 @@ import org.robolectric.annotation.Config
 class AppearanceExtrasTest {
     @get:Rule val ui = createComposeRule()
 
+    @Test fun dockPreviewAndLensControlsAreInteractive() {
+        val prefs = RuntimeEnvironment.getApplication()
+            .getSharedPreferences("learning_os_appearance", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        ui.setContent {
+            ShirohaQuizTheme {
+                androidx.compose.runtime.CompositionLocalProvider(LocalLens provides lensStyle()) {
+                    Column { LensSettings() }
+                }
+            }
+        }
+        ui.onNodeWithText("题库").performClick().assertIsSelected()
+        ui.onNodeWithText("极致").performClick().assertIsSelected()
+        ui.onNodeWithText("固定").performClick().assertIsSelected()
+        ui.onNodeWithText("滑动").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        ui.runOnIdle {
+            assertEquals("2", prefs.getString("lens", null))
+            assertEquals("fixed", prefs.getString("dock", null))
+            assertEquals("slide", prefs.getString("transition", null))
+        }
+    }
+
     @Test fun choosingAppearanceUpdatesTheObserverAndPersistsOnlyAppearanceChoices() {
         val prefs = RuntimeEnvironment.getApplication()
             .getSharedPreferences("learning_os_appearance", Context.MODE_PRIVATE)

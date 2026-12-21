@@ -143,8 +143,11 @@ fun ShirohaQuizTheme(
     val ink = rememberInkDisplayEnabled()
     val accent = QuizRepository.themeAccent
     val customHex = QuizRepository.customThemeAccentHex
-    val colors = remember(ink, darkTheme, accent, customHex) {
-        if (ink) InkColors else learningColorScheme(darkTheme, accent, customHex)
+    val black = com.yiqiu.shirohaquiz.ui.screens.rememberAppearanceChoice("black", "off").first.value == "on"
+    val colors = remember(ink, darkTheme, accent, customHex, black) {
+        if (ink) InkColors else learningColorScheme(darkTheme, accent, customHex).let {
+            if (darkTheme && black) it.copy(background = Color.Black, surface = Color(0xFF171719)) else it
+        }
     }
     // Legacy non-composable color accessors are still used by the exam and review UI.
     ShirohaColors.isDarkMode = darkTheme && !ink

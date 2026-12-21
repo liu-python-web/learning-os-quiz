@@ -26,6 +26,28 @@ class PortableAppearanceTest {
         Base64.NO_WRAP
     )
 
+    @Test fun glassPreferencesRoundTripAndOldBackupsReceiveDefaults() {
+        val options = mapOf("lens" to "2", "dock" to "fixed", "transition" to "slide",
+            "black" to "on", "nightMode" to "system")
+        val editor = appearance.edit().clear()
+        options.forEach { (key, value) -> editor.putString(key, value) }
+        editor.commit()
+        val data = PortableAppearance.capture(context)
+        appearance.edit().clear().commit()
+        PortableAppearance.apply(context, PortableAppearance.parse(JSONObject(data.toString())))
+        options.forEach { (key, value) -> assertEquals(value, appearance.getString(key, null)) }
+        val style = data.getJSONObject("style")
+        style.put("lens", "9")
+        assertThrows(IllegalArgumentException::class.java) { PortableAppearance.parse(data) }
+        options.keys.forEach { style.remove(it) }
+        val old = PortableAppearance.parse(data)
+        assertEquals("1", old.style["lens"])
+        assertEquals("float", old.style["dock"])
+        assertEquals("fade", old.style["transition"])
+        assertEquals("manual", old.style["nightMode"])
+        assertEquals("off", old.style["black"])
+    }
+
     @Test fun bothWallpapersAndPreferenceValuesRoundTripWithoutExportingSecrets() {
         val home = WallpaperImageStore.file(context, "home")
         val practice = WallpaperImageStore.file(context, "practice")

@@ -97,6 +97,8 @@ fun MeScreen(
 ) {
     val context = LocalContext.current
 
+    val night = effectiveNight()
+    val manual = rememberAppearanceChoice("nightMode", "manual").second
     var knowledgeOpen by rememberSaveable { mutableStateOf(false) }
     if (knowledgeOpen) {
         KnowledgePointsScreen(onBack = { knowledgeOpen = false })
@@ -129,11 +131,11 @@ fun MeScreen(
                     modifier = Modifier.weight(1f)
                 )
                 if (!com.yiqiu.shirohaquiz.ui.theme.LocalInkDisplay.current) IconButton(
-                    onClick = { QuizRepository.setDarkThemeEnabled(context, !QuizRepository.darkThemeEnabled) }
+                    onClick = { manual("manual"); QuizRepository.setDarkThemeEnabled(context, !night) }
                 ) {
                     Icon(
-                        imageVector = if (QuizRepository.darkThemeEnabled) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                        contentDescription = if (QuizRepository.darkThemeEnabled) "切换浅色模式" else "切换暗夜模式",
+                        imageVector = if (night) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        contentDescription = if (night) "切换浅色模式" else "切换暗夜模式",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp)
                     )
@@ -561,7 +563,7 @@ fun AppearancePreferenceScreen(
     if (showAccentPicker) {
         CustomAccentEditor(
             initialHex = QuizRepository.customThemeAccentHex ?: "#4F7CFF",
-            dark = QuizRepository.darkThemeEnabled,
+            dark = effectiveNight(),
             onDismiss = { showAccentPicker = false },
             onSave = { hex -> QuizRepository.setCustomThemeAccent(context, hex) }
         )
@@ -574,12 +576,13 @@ fun AppearancePreferenceScreen(
             .padding(horizontal = ShirohaSpacing.Xl, vertical = ShirohaSpacing.Sm),
         verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
     ) {
-        ShirohaHeader(
-            kicker = "Appearance",
-            title = "外观偏好",
-            subtitle = "管理主题、动画和阅读显示。"
-        )
-
+        Text("外观偏好", style = MaterialTheme.typography.headlineMedium)
+        if (!com.yiqiu.shirohaquiz.ui.theme.LocalInkDisplay.current) {
+            LensSettings()
+            Text("主题模式", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleSmall)
+            GlassCard(contentPadding = 16.dp) { ThemeModes() }
+            LensGroup("纯黑模式", "black", "off", listOf("off" to "标准背景", "on" to "纯黑背景"))
+        }
         GlassCard {
             Text(
                 text = "外观设置",
@@ -598,11 +601,6 @@ fun AppearancePreferenceScreen(
             )
             if (ink.value != "on") {
                 Spacer(Modifier.height(12.dp))
-                ThemeChoiceRow(
-                    darkThemeEnabled = QuizRepository.darkThemeEnabled,
-                    onThemeChange = { enabled -> QuizRepository.setDarkThemeEnabled(context, enabled) }
-                )
-                Spacer(Modifier.height(12.dp))
                 PreferenceSwitchRow(
                     title = "卡片动画",
                     desc = "卡片淡入上移；设备卡顿时可关闭。",
@@ -610,6 +608,7 @@ fun AppearancePreferenceScreen(
                     onCheckedChange = { enabled -> QuizRepository.setCardAnimationEnabled(context, enabled) }
                 )
                 Spacer(Modifier.height(12.dp))
+                AccentDots { showAccentPicker = true }
                 PracticeFilterChoice(
                     name = "主题色",
                     selected = QuizRepository.themeAccent.name,
@@ -627,7 +626,6 @@ fun AppearancePreferenceScreen(
             }
         }
         if (!com.yiqiu.shirohaquiz.ui.theme.LocalInkDisplay.current) {
-            LensSettings()
             GlassCard {
                 AppearanceExtraSettings()
             }
@@ -1501,32 +1499,6 @@ private fun shouldReplaceAiModel(value: String): Boolean {
     return clean.isBlank() || clean in setOf("deepseek-chat", "gpt-4o-mini")
 }
 
-
-@Composable
-private fun ThemeChoiceRow(
-    darkThemeEnabled: Boolean,
-    onThemeChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(ShirohaSpacing.Sm)
-    ) {
-        ThemeChoiceTile(
-            icon = Icons.Rounded.LightMode,
-            title = "浅色模式",
-            selected = !darkThemeEnabled,
-            modifier = Modifier.weight(1f),
-            onClick = { onThemeChange(false) }
-        )
-        ThemeChoiceTile(
-            icon = Icons.Rounded.DarkMode,
-            title = "暗夜模式",
-            selected = darkThemeEnabled,
-            modifier = Modifier.weight(1f),
-            onClick = { onThemeChange(true) }
-        )
-    }
-}
 
 @Composable
 private fun ThemeChoiceTile(

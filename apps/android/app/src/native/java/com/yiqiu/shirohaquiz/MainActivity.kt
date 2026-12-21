@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
         val shellState = ViewModelProvider(this)[AppShellState::class.java]
         if (savedInstanceState == null) offerSharedNote(intent, shellState)
         setContent {
-            val darkTheme = QuizRepository.darkThemeEnabled
+            val darkTheme = com.yiqiu.shirohaquiz.ui.screens.effectiveNight()
             val ink = rememberInkDisplayEnabled()
             SideEffect { applyStatusBarTheme(darkTheme && !ink) }
             ShirohaQuizTheme(darkTheme = darkTheme) {

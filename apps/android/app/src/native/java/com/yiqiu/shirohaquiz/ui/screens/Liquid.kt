@@ -141,7 +141,7 @@ internal fun LensSettings() {
 }
 
 @Composable
-private fun LensGroup(title: String, key: String, default: String, items: List<Pair<String,String>>) {
+internal fun LensGroup(title: String, key: String, default: String, items: List<Pair<String,String>>) {
     val (state, change) = rememberAppearanceChoice(key, default)
     Text(title, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleSmall)
     val shape = RoundedCornerShape(22.dp)
@@ -154,6 +154,7 @@ private fun LensGroup(title: String, key: String, default: String, items: List<P
                 val glyph = when (key) {
                     "lens" -> Icons.Rounded.WaterDrop
                     "dock" -> Icons.Rounded.ViewAgenda
+                    "black" -> Icons.Rounded.DarkMode
                     else -> Icons.Rounded.SwapHoriz
                 }
                 Icon(glyph, null, Modifier.size(20.dp), tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -173,5 +174,59 @@ internal fun StudyMetric(title: String, value: String, period: String, modifier:
         Spacer(Modifier.height(6.dp))
         Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(period, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+internal fun effectiveNight(): Boolean {
+    val auto = rememberAppearanceChoice("nightMode", "manual").first.value == "system"
+    return if (auto) isSystemInDarkTheme() else com.yiqiu.shirohaquiz.state.QuizRepository.darkThemeEnabled
+}
+
+@Composable
+internal fun ThemeModes() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val (mode, setMode) = rememberAppearanceChoice("nightMode", "manual")
+    val night = effectiveNight()
+    val items = listOf("自动","浅色","深色")
+    val selected = if (mode.value == "system") 0 else if (night) 2 else 1
+    val icons = listOf(Icons.Rounded.BrightnessAuto, Icons.Rounded.LightMode, Icons.Rounded.DarkMode)
+    Column(Modifier.selectableGroup()) {
+        items.forEachIndexed { i, title ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).selectable(i == selected, role = Role.RadioButton,
+                onClick = {
+                    if (i > 0) com.yiqiu.shirohaquiz.state.QuizRepository.setDarkThemeEnabled(context, i == 2)
+                    setMode(if (i == 0) "system" else "manual")
+                }), verticalAlignment = Alignment.CenterVertically) {
+                Icon(icons[i], null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(title, Modifier.weight(1f).padding(start = 14.dp))
+                if (selected == i) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AccentDots(openCustom: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val repo = com.yiqiu.shirohaquiz.state.QuizRepository
+    val options = com.yiqiu.shirohaquiz.state.ThemeAccent.entries
+    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        options.forEach { tone ->
+            val chosen = repo.themeAccent == tone
+            val scheme = com.yiqiu.shirohaquiz.ui.theme.learningColorScheme(effectiveNight(), tone, repo.customThemeAccentHex)
+            val custom = tone == com.yiqiu.shirohaquiz.state.ThemeAccent.CUSTOM
+            Box(Modifier.size(48.dp).clip(CircleShape)
+                .selectable(chosen, role = Role.RadioButton, onClick = {
+                    if (custom) openCustom() else repo.setThemeAccent(context, tone)
+                }), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(39.dp).border(2.dp, if (chosen) scheme.primary else Color.Transparent, CircleShape)
+                    .padding(5.dp).background(if (custom && !chosen) scheme.surfaceVariant else scheme.primary, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Icon(if (custom) Icons.Rounded.Add else Icons.Rounded.Check, "色样 · ${tone.label}",
+                        Modifier.size(18.dp), tint = if (chosen) scheme.onPrimary else if (custom) scheme.onSurface else Color.Transparent)
+                }
+            }
+        }
     }
 }
