@@ -1,7 +1,7 @@
 name: Stable Quiz
 on:
   push:
-    branches: ['codex/learning-os-quiz-v2.2.0-stable']
+    branches: ['stable/learning-os-quiz-v2.3.1']
     paths: ['apps/android/**', '.github/workflows/stable-quiz.yml']
 permissions:
   contents: read
@@ -30,11 +30,11 @@ jobs:
             bash gradlew --console=plain :app:assembleNativeRelease -PunsignedDelivery || (sleep 35 && bash gradlew --console=plain :app:assembleNativeRelease -PunsignedDelivery)
             apk=$(find app/build/outputs/apk/native/release -name '*unsigned.apk' | head -1)
             "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$apk" > badging.txt
-            grep "package: name='com.learningos.quiz' versionCode='20' versionName='2.2.0'" badging.txt
+            grep "package: name='com.learningos.quiz' versionCode='24' versionName='2.3.1'" badging.txt
             ! grep -q application-debuggable badging.txt
             cp "$apk" stable-unsigned.apk
           else
-            bash gradlew --console=plain :app:assembleNativeDebug :app:testNativeDebugUnitTest --tests "*UpgradeGuardTest" --tests "*Backup*" --tests "*RoundTrip*"
+            bash gradlew --console=plain :app:testNativeDebugUnitTest
           fi
       - uses: actions/upload-artifact@v4
         if: matrix.task == 'release' && success()
