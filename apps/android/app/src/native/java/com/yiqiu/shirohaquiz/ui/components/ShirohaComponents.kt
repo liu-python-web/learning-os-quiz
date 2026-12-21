@@ -106,20 +106,20 @@ private fun Modifier.cardRiseMotion(enabled: Boolean): Modifier {
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
 
-    val offsetY by animateFloatAsState(
+    val offsetY = animateFloatAsState(
         targetValue = if (visible) 0f else 7f,
         animationSpec = tween(durationMillis = 180),
         label = "shiroha_card_rise_y"
     )
-    val alphaValue by animateFloatAsState(
+    val alphaValue = animateFloatAsState(
         targetValue = if (visible) 1f else 0.92f,
         animationSpec = tween(durationMillis = 160),
         label = "shiroha_card_rise_alpha"
     )
 
     return graphicsLayer {
-        translationY = offsetY
-        alpha = alphaValue
+        translationY = offsetY.value
+        alpha = alphaValue.value
     }
 }
 

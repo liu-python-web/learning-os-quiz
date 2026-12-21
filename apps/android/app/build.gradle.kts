@@ -142,10 +142,10 @@ android {
 
 androidComponents {
     onVariants(selector().withFlavor("variant" to "native").withBuildType("debug")) { variant ->
-        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.glass.preview")
+        variant.applicationId.set("$nativeApplicationId${nativeApplicationIdSuffix.orEmpty()}.glass.optics")
         variant.outputs.forEach {
-            it.versionName.set("2.3.0-glass")
-            it.versionCode.set(23)
+            it.versionName.set("2.3.1-optics")
+            it.versionCode.set(24)
         }
     }
 

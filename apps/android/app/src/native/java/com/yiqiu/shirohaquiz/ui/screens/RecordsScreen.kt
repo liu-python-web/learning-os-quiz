@@ -120,6 +120,7 @@ fun RecordsScreen(
     }
 
     LazyColumn(
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalDockInset.current),
         modifier = Modifier
             .padding(horizontal = ShirohaSpacing.Xl, vertical = ShirohaSpacing.Sm),
         verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)

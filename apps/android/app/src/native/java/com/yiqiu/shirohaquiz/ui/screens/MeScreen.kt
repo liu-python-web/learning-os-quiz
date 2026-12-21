@@ -101,7 +101,9 @@ fun MeScreen(
     val manual = rememberAppearanceChoice("nightMode", "manual").second
     var knowledgeOpen by rememberSaveable { mutableStateOf(false) }
     if (knowledgeOpen) {
-        KnowledgePointsScreen(onBack = { knowledgeOpen = false })
+        androidx.compose.foundation.layout.Box(Modifier.padding(bottom = LocalDockInset.current)) {
+            KnowledgePointsScreen(onBack = { knowledgeOpen = false })
+        }
         return
     }
 
@@ -112,7 +114,7 @@ fun MeScreen(
                 start = ShirohaSpacing.Xl,
                 top = ShirohaSpacing.Sm,
                 end = ShirohaSpacing.Xl,
-                bottom = ShirohaSpacing.Xxl
+                bottom = ShirohaSpacing.Xxl + LocalDockInset.current
             ),
         verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
     ) {

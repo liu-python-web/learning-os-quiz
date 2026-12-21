@@ -123,7 +123,7 @@ fun HomeScreen(
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = FlowTokens.Inset, vertical = 16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = LocalDockInset.current).padding(horizontal = FlowTokens.Inset, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("学习", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
@@ -225,7 +225,7 @@ private fun HomeLink(title: String, subtitle: String?, icon: ImageVector, onClic
         trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
         colors = ListItemDefaults.colors(containerColor = wallpaperRowColor()),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .glaze(LearningBankOptionShape).clip(LearningBankOptionShape).clickable(interactionSource = interactions,
+            .clip(LearningBankOptionShape).clickable(interactionSource = interactions,
                 indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
             .then(pressFeedback(interactions))
     )

@@ -69,6 +69,7 @@ internal fun GlassDock(labels: List<String>, selected: Int, choose: (Int) -> Uni
                        icon: @Composable (Int) -> Unit) {
     val lens = LocalLens.current
     val colors = MaterialTheme.colorScheme
+    val optics = LocalOptics.current
     val dark = colors.background.luminance() < .35f
     val speed = LocalFlowMotion.current.entryMs
     val animate = speed > 0 && ValueAnimator.areAnimatorsEnabled()
@@ -81,7 +82,11 @@ internal fun GlassDock(labels: List<String>, selected: Int, choose: (Int) -> Uni
         contentAlignment = Alignment.Center) {
         Row(Modifier.widthIn(max = if (lens.floating) 440.dp else Dp.Infinity).fillMaxWidth()
             .shadow(if (lens.floating) 9.dp else 0.dp, shape)
-            .background(panelColor(), shape).glaze(shape, true).padding(5.dp)
+            .clip(shape)
+            .then(optics?.sample(lens.floating, lens.depth) ?: Modifier)
+            .background(if (lens.depth == 0) colors.surface else colors.surface.copy(
+                alpha = if (lens.depth == 2) .51f else .72f))
+            .glaze(shape, true).padding(5.dp)
             .selectableGroup().drawBehind {
                 val step = size.width / labels.size
                 val a = fast.value
@@ -94,7 +99,7 @@ internal fun GlassDock(labels: List<String>, selected: Int, choose: (Int) -> Uni
                 val p = Offset(left, h * stretch * .12f)
                 val s = Size(w, h - 2*p.y)
                 val r = CornerRadius(h/2)
-                val base = if (dark) Color(0xFF071627) else colors.primary.copy(.13f)
+                val base = if (dark) Color(0xFF071627).copy(.78f) else colors.primary.copy(.19f)
                 drawRoundRect(if (lens.depth == 0) colors.primaryContainer else base, p, s, r)
                 if (lens.depth > 0) {
                     val shine = Brush.radialGradient(listOf(colors.primary.copy(.16f * lens.depth), Color.Transparent),
@@ -106,14 +111,14 @@ internal fun GlassDock(labels: List<String>, selected: Int, choose: (Int) -> Uni
             }, verticalAlignment = Alignment.CenterVertically) {
             labels.forEachIndexed { i, title ->
                 val active = selected == i
-                val scale by animateFloatAsState(if (active && animate) 1.09f else 1f,
+                val scale = animateFloatAsState(if (active && animate) 1.09f else 1f,
                     if (animate) spring(.65f, 500f) else snap(), label = "tabIcon")
                 val tint = if (!active) colors.onSurfaceVariant else if (lens.depth == 0) colors.onPrimaryContainer else colors.primary
                 CompositionLocalProvider(LocalContentColor provides tint) {
                     Column(Modifier.weight(1f).heightIn(min = 52.dp).clip(CircleShape)
                         .selectable(active, role = Role.Tab, onClick = { choose(i) }).padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Box(Modifier.scale(scale)) { icon(i) }
+                        Box(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }) { icon(i) }
                         Text(title, fontSize = 11.sp, lineHeight = 16.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
                     }
                 }
@@ -127,15 +132,31 @@ internal fun LensSettings() {
     val colors = MaterialTheme.colorScheme
     var tab by remember { mutableIntStateOf(0) }
     val icons = listOf(Icons.Rounded.School, Icons.Rounded.AutoStories, Icons.Rounded.Assessment, Icons.Rounded.Person)
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-        .background(Brush.linearGradient(listOf(colors.primary.copy(.28f),colors.background, colors.secondary.copy(.3f))))
-        .padding(vertical = 14.dp)) {
+    val preview = rememberOptics(LocalLens.current.depth > 0)
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))) {
+        Box(Modifier.matchParentSize().then(preview?.record() ?: Modifier)
+            .background(colors.background)
+            .background(Brush.linearGradient(listOf(colors.primary.copy(.28f),colors.background, colors.secondary.copy(.3f))))
+            .drawBehind {
+                val step = size.width / 18f
+                for (i in -3..18) {
+                    drawLine(colors.primary.copy(.47f), Offset(step*i, size.height),
+                        Offset(step*(i+3), size.height*.32f), step*.35f)
+                }
+            })
+        CompositionLocalProvider(LocalOptics provides preview) {
+        Column(Modifier.padding(vertical = 14.dp)) {
         Text("底栏预览", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.labelLarge)
         GlassDock(listOf("学习","题库","统计","我的"), tab, { tab = it }) {
             Icon(icons[it], null)
         }
+        }
+        }
     }
     LensGroup("液态玻璃", "lens", "1", listOf("0" to "无","1" to "标准","2" to "极致"))
+    Text(if (preview != null) "实时折射 · 切换强度观察条纹边缘" else if (LocalLens.current.depth == 0) "已关闭玻璃效果" else "透明玻璃 · 实时折射需要 Android 13 及硬件加速",
+        Modifier.padding(horizontal = 10.dp), style = MaterialTheme.typography.bodySmall,
+        color = colors.onSurfaceVariant)
     LensGroup("底栏", "dock", "float", listOf("float" to "悬浮","fixed" to "固定"))
     LensGroup("选项卡动画", "transition", "fade", listOf("slide" to "滑动","fade" to "淡入"))
 }

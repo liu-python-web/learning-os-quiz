@@ -2,7 +2,7 @@ package com.yiqiu.shirohaquiz.ui.app
 
 import androidx.activity.compose.BackHandler
 import com.yiqiu.shirohaquiz.ui.screens.*
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -220,9 +220,10 @@ internal fun ShirohaAppShell(
         WallpaperSlot.PRACTICE
     } else WallpaperSlot.HOME
     val flowMotion = rememberFlowMotion()
-    WallpaperHost(wallpaperSlot) { hasWallpaper ->
-      CompositionLocalProvider(LocalFlowMotion provides flowMotion, LocalLens provides lensStyle()) {
-        val root = currentTab in rootTabs
+    val root = currentTab in rootTabs
+    val style = lensStyle()
+    val optics = rememberOptics(root && style.depth > 0)
+    CompositionLocalProvider(LocalFlowMotion provides flowMotion, LocalLens provides style, LocalOptics provides optics) {
         Scaffold(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, bottomBar = {
             if (root) {
                 Column {
@@ -242,7 +243,18 @@ internal fun ShirohaAppShell(
                 }
             }
         }) { innerPadding ->
-            Row(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding).imePadding()) {
+            val underDock = root && style.depth > 0
+            val inset = if (underDock) innerPadding.calculateBottomPadding() else 0.dp
+            val layout = androidx.compose.ui.platform.LocalLayoutDirection.current
+            val margins = if (underDock) PaddingValues(
+                start = innerPadding.calculateStartPadding(layout),
+                top = innerPadding.calculateTopPadding(),
+                end = innerPadding.calculateEndPadding(layout)
+            ) else innerPadding
+            Box(Modifier.fillMaxSize().then(optics?.record() ?: Modifier)) {
+              WallpaperHost(wallpaperSlot) {
+               CompositionLocalProvider(LocalDockInset provides inset) {
+                Row(Modifier.fillMaxSize().padding(margins).consumeWindowInsets(innerPadding).imePadding()) {
                 Box(Modifier.weight(1f).fillMaxSize().then(rootEntryMotion(currentTab.name, animatedTab == currentTab, direction))) {
                     val route = currentRoute()
                     val stateKey = if (route.tab == MainTab.Practice || route.tab == MainTab.PracticeQuickEdit) {
@@ -390,8 +402,10 @@ internal fun ShirohaAppShell(
                         }
                     }
                 }
+                }
+               }
+              }
             }
         }
-      }
     }
 }

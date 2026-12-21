@@ -162,7 +162,7 @@ fun BankListScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 18.dp + LocalDockInset.current),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
@@ -269,7 +269,7 @@ private fun BankRow(
         },
         colors = ListItemDefaults.colors(containerColor = wallpaperRowColor()),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .glaze(LearningBankOptionShape).clip(LearningBankOptionShape).clickable(interactionSource = interactions,
+            .clip(LearningBankOptionShape).clickable(interactionSource = interactions,
                 indication = androidx.compose.foundation.LocalIndication.current, onClick = onOpen)
             .then(pressFeedback(interactions))
     )
