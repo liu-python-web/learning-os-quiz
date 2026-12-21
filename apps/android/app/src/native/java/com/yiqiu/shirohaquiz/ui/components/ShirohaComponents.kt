@@ -46,6 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import com.yiqiu.shirohaquiz.ui.screens.glaze
+import com.yiqiu.shirohaquiz.ui.screens.panelColor
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.graphicsLayer
@@ -99,7 +101,7 @@ fun ShirohaDangerConfirmDialog(
 
 @Composable
 private fun Modifier.cardRiseMotion(enabled: Boolean): Modifier {
-    if (!enabled || LocalInkDisplay.current) return this
+    if (!enabled || LocalInkDisplay.current || LocalFlowMotion.current.entryMs == 0 || !android.animation.ValueAnimator.areAnimatorsEnabled()) return this
 
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
@@ -167,11 +169,11 @@ fun GlassCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .cardRiseMotion(animated && QuizRepository.cardAnimationEnabled),
+            .cardRiseMotion(animated && QuizRepository.cardAnimationEnabled)
+            .glaze(RoundedCornerShape(ShirohaRadius.Lg)),
         shape = RoundedCornerShape(ShirohaRadius.Lg),
         colors = CardDefaults.cardColors(
-            containerColor = if (LocalWallpaperSlot.current == WallpaperSlot.HOME)
-                ShirohaColors.CardSoft.copy(alpha = .76f) else ShirohaColors.CardSoft
+            containerColor = panelColor()
         ),
         border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSoft),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
@@ -407,6 +409,7 @@ fun QuizOptionCard(
             .fillMaxWidth()
             .defaultMinSize(minHeight = 64.dp)
             .clip(shape)
+            .then(pressFeedback(interactionSource))
             .semantics { stateDescription = accessibilityState }
             .clickable(
                 interactionSource = interactionSource,
@@ -414,7 +417,9 @@ fun QuizOptionCard(
                 onClick = onClick
             ),
         shape = shape,
-        color = containerColor,
+        color = androidx.compose.animation.animateColorAsState(containerColor,
+            animationSpec = tween(if (ink || LocalFlowMotion.current.entryMs == 0 || resultStyle != QuizOptionResultStyle.Neutral) 0 else 125),
+            label = "optionTint").value,
         border = BorderStroke(
             if (ink && (selected || isCorrect || isWrong)) 2.dp else ShirohaDimens.Hairline,
             borderColor

@@ -1,0 +1,177 @@
+package com.yiqiu.shirohaquiz.ui.screens
+
+import android.animation.ValueAnimator
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.*
+import com.yiqiu.shirohaquiz.ui.components.LocalFlowMotion
+import com.yiqiu.shirohaquiz.ui.theme.LocalInkDisplay
+import kotlin.math.*
+
+internal data class LensStyle(val depth: Int = 1, val floating: Boolean = true, val slide: Boolean = false)
+internal val LocalLens = staticCompositionLocalOf { LensStyle() }
+
+@Composable
+internal fun lensStyle(): LensStyle {
+    val depth = rememberAppearanceChoice("lens", "1").first.value
+    val floating = rememberAppearanceChoice("dock", "float").first.value
+    val slide = rememberAppearanceChoice("transition", "fade").first.value
+    return if (LocalInkDisplay.current) LensStyle(0, false)
+    else LensStyle(depth.toIntOrNull()?.coerceIn(0, 2) ?: 1, floating == "float", slide == "slide")
+}
+
+@Composable
+internal fun panelColor(): Color {
+    val depth = LocalLens.current.depth
+    val alpha = if (depth == 0 || LocalWallpaperSlot.current == null) 1f else if (depth == 1) .9f else .77f
+    return MaterialTheme.colorScheme.surface.copy(alpha = alpha)
+}
+
+@Composable
+internal fun Modifier.glaze(shape: Shape, strong: Boolean = false): Modifier {
+    val depth = LocalLens.current.depth
+    if (depth == 0) return this
+    val strength = (if (strong) .17f else .065f) * depth
+    val accent = MaterialTheme.colorScheme.primary
+    val edge = Brush.linearGradient(listOf(Color.White.copy(strength * 1.6f),
+        accent.copy(.04f), Color.White.copy(strength * .75f)))
+    return clip(shape).border(1.dp, edge, shape).drawWithCache {
+        val light = Brush.radialGradient(listOf(accent.copy(strength), Color.Transparent),
+            center = Offset(size.width * .84f, 0f), radius = size.width * .62f)
+        val reflection = Brush.verticalGradient(listOf(Color.White.copy(strength * .5f), Color.Transparent))
+        onDrawWithContent {
+            drawContent()
+            drawRect(light)
+            drawRect(reflection)
+        }
+    }
+}
+
+@Composable
+internal fun GlassDock(labels: List<String>, selected: Int, choose: (Int) -> Unit,
+                       icon: @Composable (Int) -> Unit) {
+    val lens = LocalLens.current
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.background.luminance() < .35f
+    val speed = LocalFlowMotion.current.entryMs
+    val animate = speed > 0 && ValueAnimator.areAnimatorsEnabled()
+    val fast = animateFloatAsState(selected.toFloat(), if (animate) tween(speed) else snap(), label = "lensFront")
+    val slow = animateFloatAsState(selected.toFloat(),
+        if (animate && lens.depth > 0) tween(speed + 95) else if (animate) tween(speed) else snap(), label = "lensTail")
+    val shape = if (lens.floating) CircleShape else RoundedCornerShape(0.dp)
+    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(
+        horizontal = if (lens.floating) 22.dp else 0.dp, vertical = if (lens.floating) 9.dp else 0.dp),
+        contentAlignment = Alignment.Center) {
+        Row(Modifier.widthIn(max = if (lens.floating) 440.dp else Dp.Infinity).fillMaxWidth()
+            .shadow(if (lens.floating) 9.dp else 0.dp, shape)
+            .background(panelColor(), shape).glaze(shape, true).padding(5.dp)
+            .selectableGroup().drawBehind {
+                val step = size.width / labels.size
+                val a = fast.value
+                val b = slow.value
+                val stretch = min(abs(a - b) * .5f, .33f)
+                val center = if (layoutDirection == LayoutDirection.Rtl) labels.size - 1 - (a+b)/2 else (a+b)/2
+                val left = (center - stretch) * step
+                val h = size.height
+                val w = step * (1 + 2 * stretch)
+                val p = Offset(left, h * stretch * .12f)
+                val s = Size(w, h - 2*p.y)
+                val r = CornerRadius(h/2)
+                val base = if (dark) Color(0xFF071627) else colors.primary.copy(.13f)
+                drawRoundRect(if (lens.depth == 0) colors.primaryContainer else base, p, s, r)
+                if (lens.depth > 0) {
+                    val shine = Brush.radialGradient(listOf(colors.primary.copy(.16f * lens.depth), Color.Transparent),
+                        Offset(left + w * (.5f + (a-b).coerceIn(-1f,1f)*.4f), h), w*.75f)
+                    drawRoundRect(shine, p, s, r)
+                    drawRoundRect(Brush.verticalGradient(listOf(Color.White.copy(.24f), Color.Transparent,
+                        colors.primary.copy(.3f))), p, s, r, style = Stroke(1.dp.toPx()))
+                }
+            }, verticalAlignment = Alignment.CenterVertically) {
+            labels.forEachIndexed { i, title ->
+                val active = selected == i
+                val scale by animateFloatAsState(if (active && animate) 1.09f else 1f,
+                    if (animate) spring(.65f, 500f) else snap(), label = "tabIcon")
+                val tint = if (!active) colors.onSurfaceVariant else if (lens.depth == 0) colors.onPrimaryContainer else colors.primary
+                CompositionLocalProvider(LocalContentColor provides tint) {
+                    Column(Modifier.weight(1f).heightIn(min = 52.dp).clip(CircleShape)
+                        .selectable(active, role = Role.Tab, onClick = { choose(i) }).padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Box(Modifier.scale(scale)) { icon(i) }
+                        Text(title, fontSize = 11.sp, lineHeight = 16.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LensSettings() {
+    val colors = MaterialTheme.colorScheme
+    var tab by remember { mutableIntStateOf(0) }
+    val icons = listOf(Icons.Rounded.School, Icons.Rounded.AutoStories, Icons.Rounded.Assessment, Icons.Rounded.Person)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+        .background(Brush.linearGradient(listOf(colors.primary.copy(.28f),colors.background, colors.secondary.copy(.3f))))
+        .padding(vertical = 14.dp)) {
+        Text("底栏预览", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.labelLarge)
+        GlassDock(listOf("学习","题库","统计","我的"), tab, { tab = it }) {
+            Icon(icons[it], null)
+        }
+    }
+    LensGroup("液态玻璃", "lens", "1", listOf("0" to "无","1" to "标准","2" to "极致"))
+    LensGroup("底栏", "dock", "float", listOf("float" to "悬浮","fixed" to "固定"))
+    LensGroup("选项卡动画", "transition", "fade", listOf("slide" to "滑动","fade" to "淡入"))
+}
+
+@Composable
+private fun LensGroup(title: String, key: String, default: String, items: List<Pair<String,String>>) {
+    val (state, change) = rememberAppearanceChoice(key, default)
+    Text(title, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleSmall)
+    val shape = RoundedCornerShape(22.dp)
+    Column(Modifier.fillMaxWidth().background(panelColor(), shape).glaze(shape).selectableGroup()) {
+        items.forEachIndexed { i, (value, label) ->
+            if (i > 0) HorizontalDivider(Modifier.padding(start = 54.dp), color = MaterialTheme.colorScheme.onSurface.copy(.07f))
+            val active = state.value == value
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).selectable(active, role = Role.RadioButton,
+                onClick = { change(value) }).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                val glyph = when (key) {
+                    "lens" -> Icons.Rounded.WaterDrop
+                    "dock" -> Icons.Rounded.ViewAgenda
+                    else -> Icons.Rounded.SwapHoriz
+                }
+                Icon(glyph, null, Modifier.size(20.dp), tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(label, Modifier.weight(1f).padding(start = 16.dp))
+                if (active) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StudyMetric(title: String, value: String, period: String, modifier: Modifier, action: (() -> Unit)? = null) {
+    val shape = RoundedCornerShape(20.dp)
+    val click = if (action == null) Modifier else Modifier.clickable(onClick = action)
+    Column(modifier.clip(shape).background(panelColor()).glaze(shape).then(click).padding(14.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(6.dp))
+        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(period, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+    }
+}

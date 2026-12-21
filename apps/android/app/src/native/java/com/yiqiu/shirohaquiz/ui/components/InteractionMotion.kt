@@ -51,7 +51,8 @@ internal fun disclosureMotion(expanded: Boolean): Modifier {
 
 // Animate only the incoming tab surface. Keep a single live screen and an unchanged wallpaper.
 @Composable
-internal fun rootEntryMotion(routeName: String, requested: Boolean): Modifier {
+internal fun rootEntryMotion(routeName: String, requested: Boolean, direction: Int = 1): Modifier {
+    val slide = com.yiqiu.shirohaquiz.ui.screens.LocalLens.current.slide
     val mode = LocalFlowMotion.current
     val enabled = requested && mode.entryMs > 0 && ValueAnimator.areAnimatorsEnabled()
     val progress = remember(routeName, enabled, mode) { Animatable(if (enabled) 0f else 1f) }
@@ -60,7 +61,7 @@ internal fun rootEntryMotion(routeName: String, requested: Boolean): Modifier {
     }
     return if (enabled) Modifier.graphicsLayer {
         val remaining = 1f - progress.value
-        alpha = 1f - mode.fadeDepth * remaining
-        translationY = mode.shiftDp.dp.toPx() * remaining
+        alpha = 1f - (if (slide) .26f else .62f) * remaining
+        translationX = if (slide) direction * 30.dp.toPx() * remaining else 0f
     } else Modifier
 }

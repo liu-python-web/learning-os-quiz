@@ -129,12 +129,7 @@ fun RecordsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
             ) {
-        ShirohaHeader(
-            kicker = "Records",
-            title = "学习记录",
-            subtitle = ""
-        )
-
+        Text("学习记录", style = MaterialTheme.typography.headlineMedium)
         if (records.isEmpty()) {
             EmptyStateIllustration(
                 title = "这里还没有学习记录",
@@ -153,13 +148,10 @@ fun RecordsScreen(
         }
 
         if (records.isNotEmpty()) {
-            IllustrationHeroCard(
-            title = "学习记录会在这里积累",
-            subtitle = "练习和考试都会收录到这里。",
-            imageRes = R.drawable.illus_rest_state_webp,
-            imageSize = 88.dp
-        )
-
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StudyMetric("累计记录", "${records.size} 次", "全部", Modifier.weight(1f))
+                StudyMetric("练习与考试", "${records.sumOf { it.total }} 题", "累计", Modifier.weight(1f))
+            }
         GlassCard {
             Text(
                 text = "记录范围",

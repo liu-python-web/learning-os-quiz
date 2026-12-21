@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.MoreVert
@@ -239,6 +240,8 @@ private fun BankRow(
     var expanded by remember { mutableStateOf(false) }
     val interactions = remember { MutableInteractionSource() }
     ListItem(
+        leadingContent = { Icon(androidx.compose.material.icons.Icons.Rounded.AutoStories, null,
+            tint = MaterialTheme.colorScheme.primary) },
         headlineContent = { Text(bank.name) },
         supportingContent = {
             val status = when {
@@ -266,7 +269,7 @@ private fun BankRow(
         },
         colors = ListItemDefaults.colors(containerColor = wallpaperRowColor()),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clip(LearningBankOptionShape).clickable(interactionSource = interactions,
+            .glaze(LearningBankOptionShape).clip(LearningBankOptionShape).clickable(interactionSource = interactions,
                 indication = androidx.compose.foundation.LocalIndication.current, onClick = onOpen)
             .then(pressFeedback(interactions))
     )

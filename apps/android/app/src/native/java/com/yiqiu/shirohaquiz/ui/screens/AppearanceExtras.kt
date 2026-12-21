@@ -118,7 +118,7 @@ internal fun rememberFlowMotion(): FlowMotionMode {
 }
 
 @Composable
-private fun rememberAppearanceChoice(key: String, default: String): Pair<MutableState<String>, (String) -> Unit> {
+internal fun rememberAppearanceChoice(key: String, default: String): Pair<MutableState<String>, (String) -> Unit> {
     val context = LocalContext.current.applicationContext
     val prefs = remember(context) { context.getSharedPreferences(APPEARANCE_PREFS, Context.MODE_PRIVATE) }
     fun read() = prefs.getString(key, default) ?: default
@@ -228,9 +228,7 @@ private fun WallpaperOptions(slot: WallpaperSlot) {
 internal val LocalWallpaperSlot = staticCompositionLocalOf<WallpaperSlot?> { null }
 
 @Composable
-internal fun wallpaperRowColor(): Color = MaterialTheme.colorScheme.background.let {
-    if (LocalWallpaperSlot.current == null) it else it.copy(alpha = FlowTokens.WallpaperRowOpacity)
-}
+internal fun wallpaperRowColor(): Color = panelColor()
 
 // Keep the image and edge treatment below the entire window, never fade the content tree.
 @Composable

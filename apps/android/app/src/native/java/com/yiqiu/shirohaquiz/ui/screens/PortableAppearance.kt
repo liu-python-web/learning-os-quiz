@@ -72,7 +72,12 @@ internal object PortableAppearance {
     private val typeMaps = setOf("exam_preferred_type_counts", "exam_preferred_type_scores")
     private val stringSpecials = typeMaps + setOf("practice_preferred_type_names", "custom_theme_accent")
     private val slotNames = WallpaperSlot.entries.map { it.token }.toSet()
-    private val styleEnums = linkedMapOf(
+    private val lensOptions = linkedMapOf(
+        "lens" to ("1" to setOf("0", "1", "2")),
+        "dock" to ("float" to setOf("float", "fixed")),
+        "transition" to ("fade" to setOf("fade", "slide"))
+    )
+    private val styleEnums = lensOptions + linkedMapOf(
         "navigation_icon_style" to ("ORIGINAL" to IconStyle.entries.map { it.name }.toSet()),
         "flow_motion_mode" to ("STANDARD" to FlowMotionMode.entries.map { it.name }.toSet()),
         "ink_display" to ("off" to setOf("on", "off"))
@@ -131,6 +136,10 @@ internal object PortableAppearance {
         val slots = requireNotNull(section.optJSONObject("wallpapers")) { "备份壁纸格式错误" }
         require(plain.keys().asSequence().toSet() == boolDefaults.keys + intDefaults.keys +
             textDefaults.keys + stringSpecials) { "备份存在未支持的普通设置" }
+        // Earlier v1 archives did not store lens preferences.
+        if (lensOptions.keys.none { appearance.has(it) }) {
+            lensOptions.forEach { (key, rule) -> appearance.put(key, rule.first) }
+        }
         require(appearance.keys().asSequence().toSet() == styleEnums.keys +
             WallpaperSlot.entries.flatMap { listOf(it.choiceKey, it.opacityKey) }) { "备份存在未支持的外观设置" }
         require(slots.keys().asSequence().all { it in slotNames }) { "壁纸位置不受支持" }

@@ -40,24 +40,31 @@ internal val InkColors = lightColorScheme(
 )
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF3457BE),
+    primary = Color(0xFF1264D8),
     onPrimary = Color.White,
     secondary = ShirohaColors.BrandSecondary,
     background = ShirohaColors.BgApp,
     onBackground = ShirohaColors.TextPrimary,
     surface = ShirohaColors.BgElevated,
+    surfaceVariant = Color(0xFFE8EEF8),
+    primaryContainer = Color(0xFFD9EAFF),
     onSurface = ShirohaColors.TextPrimary,
     onSurfaceVariant = ShirohaColors.TextSecondary,
     outline = ShirohaColors.LineSoft
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF89A7FF),
+    primary = Color(0xFF68AFFF),
     onPrimary = Color(0xFF0F172A),
     secondary = Color(0xFFB7C8FF),
     background = ShirohaColors.BgDeepFocus,
     onBackground = Color(0xFFF8FAFC),
-    surface = Color(0xFF13203A),
+    surface = Color(0xFF252628),
+    surfaceVariant = Color(0xFF303134),
+    surfaceContainer = Color(0xFF252628),
+    surfaceContainerHigh = Color(0xFF303134),
+    primaryContainer = Color(0xFF103461),
+    onPrimaryContainer = Color(0xFFB8DAFF),
     onSurface = Color(0xFFF8FAFC),
     onSurfaceVariant = Color(0xFFB8C2D6),
     outline = Color(0x33D7DEEA)

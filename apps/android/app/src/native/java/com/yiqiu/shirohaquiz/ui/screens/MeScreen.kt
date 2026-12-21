@@ -115,21 +115,13 @@ fun MeScreen(
         verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = "Me",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
-            Spacer(Modifier.height(ShirohaSpacing.Sm))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "设置与资料",
-                    style = MaterialTheme.typography.displaySmall,
+                    style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
@@ -148,57 +140,57 @@ fun MeScreen(
                 }
             }
         }
-        GlassCard {
-            Text(
-                text = "功能与档案",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(12.dp))
+        Text("功能与档案", style = MaterialTheme.typography.titleSmall)
+        GlassCard(contentPadding = 16.dp) {
             FeaturePlanStrip(
                 icon = Icons.Rounded.AutoStories,
                 title = "知识点",
                 desc = "按学科与章节记录，或预览和导入 AI 建议。",
                 onClick = { knowledgeOpen = true }
             )
-            Spacer(Modifier.height(10.dp))
+            androidx.compose.material3.HorizontalDivider(Modifier.padding(start = 38.dp, top = 6.dp, bottom = 6.dp),
+                color = MaterialTheme.colorScheme.onSurface.copy(.07f))
             FeaturePlanStrip(
                 icon = Icons.Rounded.DarkMode,
                 title = "外观偏好",
                 desc = "配色、动画和阅读显示。",
                 onClick = onOpenAppearancePreference
             )
-            Spacer(Modifier.height(10.dp))
+            androidx.compose.material3.HorizontalDivider(Modifier.padding(start = 38.dp, top = 6.dp, bottom = 6.dp),
+                color = MaterialTheme.colorScheme.onSurface.copy(.07f))
             FeaturePlanStrip(
                 icon = Icons.Rounded.Tune,
                 title = "刷题偏好",
                 desc = "答题方式、组题与切题设置。",
                 onClick = onOpenPracticePreference
             )
-            Spacer(Modifier.height(10.dp))
+            androidx.compose.material3.HorizontalDivider(Modifier.padding(start = 38.dp, top = 6.dp, bottom = 6.dp),
+                color = MaterialTheme.colorScheme.onSurface.copy(.07f))
             FeaturePlanStrip(
                 icon = Icons.Rounded.FactCheck,
                 title = "错题本",
                 desc = "错题收录、掌握与智能复习。",
                 onClick = onOpenWrongBookPreference
             )
-            Spacer(Modifier.height(10.dp))
+            androidx.compose.material3.HorizontalDivider(Modifier.padding(start = 38.dp, top = 6.dp, bottom = 6.dp),
+                color = MaterialTheme.colorScheme.onSurface.copy(.07f))
             FeaturePlanStrip(
                 icon = Icons.Rounded.AutoAwesome,
                 title = "AI 设置",
                 desc = "接口配置、导入辅助与题目分析。",
                 onClick = onOpenAiSettings
             )
-            Spacer(Modifier.height(10.dp))
+        }
+        Text("数据与应用", style = MaterialTheme.typography.titleSmall)
+        GlassCard(contentPadding = 16.dp) {
             FeaturePlanStrip(
                 icon = Icons.Rounded.Save,
                 title = "数据管理",
                 desc = "题库导入导出、备份与清理。",
                 onClick = onOpenDataManagement
             )
-            Spacer(Modifier.height(10.dp))
+            androidx.compose.material3.HorizontalDivider(Modifier.padding(start = 38.dp, top = 6.dp, bottom = 6.dp),
+                color = MaterialTheme.colorScheme.onSurface.copy(.07f))
             FeaturePlanStrip(
                 icon = Icons.Rounded.Description,
                 title = "关于 Learning OS Quiz",
@@ -632,6 +624,11 @@ fun AppearancePreferenceScreen(
                     showAll = false
                 )
                 Spacer(Modifier.height(12.dp))
+            }
+        }
+        if (!com.yiqiu.shirohaquiz.ui.theme.LocalInkDisplay.current) {
+            LensSettings()
+            GlassCard {
                 AppearanceExtraSettings()
             }
 
@@ -1662,7 +1659,7 @@ private fun FeaturePlanStrip(
         modifier = Modifier
             .fillMaxWidth()
             .shirohaNoRippleClickable(onClick = onClick)
-            .padding(vertical = 4.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(

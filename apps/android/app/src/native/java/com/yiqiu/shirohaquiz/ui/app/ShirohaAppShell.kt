@@ -1,6 +1,7 @@
 package com.yiqiu.shirohaquiz.ui.app
 
 import androidx.activity.compose.BackHandler
+import com.yiqiu.shirohaquiz.ui.screens.*
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -141,11 +142,13 @@ internal fun ShirohaAppShell(
     var detailRecordId by rememberSaveable { mutableStateOf<String?>(null) }
     var routeBackStack by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val stateHolder = rememberSaveableStateHolder()
+    var direction by remember { mutableStateOf(1) }
     var animatedTab by remember { mutableStateOf<MainTab?>(null) }
 
     fun currentRoute() = AppRouteSnapshot(currentTab, detailBankId, detailRecordId)
 
     fun show(route: AppRouteSnapshot) {
+        direction = if (rootTabs.indexOf(route.tab) < rootTabs.indexOf(currentTab)) -1 else 1
         animatedTab = route.tab.takeIf { it in rootTabs && currentTab != it }
         currentTab = route.tab
         detailBankId = route.bankId
@@ -218,7 +221,7 @@ internal fun ShirohaAppShell(
     } else WallpaperSlot.HOME
     val flowMotion = rememberFlowMotion()
     WallpaperHost(wallpaperSlot) { hasWallpaper ->
-      CompositionLocalProvider(LocalFlowMotion provides flowMotion) {
+      CompositionLocalProvider(LocalFlowMotion provides flowMotion, LocalLens provides lensStyle()) {
         val root = currentTab in rootTabs
         Scaffold(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, bottomBar = {
             if (root) {
@@ -231,25 +234,16 @@ internal fun ShirohaAppShell(
                     }
                     WebDavTaskCapsule(visible = true, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         onOpen = { navigateTo(MainTab.CloudBackup) })
-                    NavigationBar(
-                        containerColor = if (hasWallpaper) MaterialTheme.colorScheme.surface.copy(alpha = FlowTokens.NavigationOpacity)
-                            else NavigationBarDefaults.containerColor,
-                        tonalElevation = if (hasWallpaper) 0.dp else NavigationBarDefaults.Elevation
-                    ) {
-                        rootTabs.forEach { tab ->
-                            NavigationBarItem(
-                                selected = currentTab == tab,
-                                onClick = { if (currentTab != tab) navigateRoot(tab) },
-                                icon = { StyledNavigationIcon(navIconStyle, tab.name, requireNotNull(tab.icon)) },
-                                label = { Text(tab.title) }
-                            )
-                        }
+                    GlassDock(rootTabs.map { it.title }, rootTabs.indexOf(currentTab),
+                        { i -> if (currentTab != rootTabs[i]) navigateRoot(rootTabs[i]) }) { i ->
+                        val tab = rootTabs[i]
+                        StyledNavigationIcon(navIconStyle, tab.name, requireNotNull(tab.icon))
                     }
                 }
             }
         }) { innerPadding ->
             Row(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding).imePadding()) {
-                Box(Modifier.weight(1f).fillMaxSize().then(rootEntryMotion(currentTab.name, animatedTab == currentTab))) {
+                Box(Modifier.weight(1f).fillMaxSize().then(rootEntryMotion(currentTab.name, animatedTab == currentTab, direction))) {
                     val route = currentRoute()
                     val stateKey = if (route.tab == MainTab.Practice || route.tab == MainTab.PracticeQuickEdit) {
                         route.encode() + ":" + QuizRepository.practiceOptionShuffleSeed

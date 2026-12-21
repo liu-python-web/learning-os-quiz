@@ -48,6 +48,8 @@ import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.components.pressFeedback
 import com.yiqiu.shirohaquiz.ui.theme.FlowTokens
 import java.util.Calendar
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.rounded.PlayArrow
 
 @Composable
 fun HomeScreen(
@@ -129,14 +131,14 @@ fun HomeScreen(
         if (BuildConfig.LATEX_COMPARISON_ENABLED) LatexComparisonCard(onGoPractice)
 
         Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(FlowTokens.Container),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f)
+            modifier = Modifier.fillMaxWidth().glaze(RoundedCornerShape(24.dp), true),
+            shape = RoundedCornerShape(24.dp),
+            color = panelColor()
         ) {
-            Column(Modifier.padding(FlowTokens.Guide), verticalArrangement = Arrangement.spacedBy(FlowTokens.Guide)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(FlowTokens.Guide)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("今日学习 · 已记录 ${todaySessions} 次", modifier = Modifier.weight(1f),
+                    Text("今日学习", modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = { showPracticeSettings = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("练习设置")
@@ -172,9 +174,9 @@ fun HomeScreen(
             }
         }
 
-        if (dueCount > 0) {
-            HomeLink(if (QuizRepository.wrongBookSmartReviewEnabled) "到期错题" else "待复习错题",
-                "$dueCount 题", Icons.Rounded.History, onOpenWrongBook)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StudyMetric("学习记录", "$todaySessions 次", "今日", Modifier.weight(1f), onOpenRecords)
+            StudyMetric("错题本", "$dueCount 题", if (QuizRepository.wrongBookSmartReviewEnabled) "今日到期" else "待复习", Modifier.weight(1f), onOpenWrongBook)
         }
         if (commonBanks.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -192,9 +194,7 @@ fun HomeScreen(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("学习工具", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
             if (!activeExam || activePractice) HomeLink(if (activeExam) "继续模考" else "模拟考试", null, Icons.Rounded.Timer, onGoExam)
-            if (dueCount == 0) HomeLink("错题本", null, Icons.Rounded.History, onOpenWrongBook)
             HomeLink("收藏夹", null, Icons.Rounded.Star, onOpenFavorites)
-            HomeLink("学习记录", null, Icons.Rounded.History, onOpenRecords)
         }
     }
 }
@@ -206,8 +206,12 @@ private fun HomePrimary(text: String, onClick: () -> Unit) {
     val interactions = remember { MutableInteractionSource() }
     Button(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).then(pressFeedback(interactions)),
         interactionSource = interactions,
-        shape = RoundedCornerShape(FlowTokens.NestedControl),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) { Text(text) }
+        shape = RoundedCornerShape(50),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
+        Icon(Icons.Rounded.PlayArrow, null)
+        Spacer(Modifier.width(6.dp))
+        Text(text)
+    }
 }
 
 @Composable
@@ -221,7 +225,7 @@ private fun HomeLink(title: String, subtitle: String?, icon: ImageVector, onClic
         trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
         colors = ListItemDefaults.colors(containerColor = wallpaperRowColor()),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clip(LearningBankOptionShape).clickable(interactionSource = interactions,
+            .glaze(LearningBankOptionShape).clip(LearningBankOptionShape).clickable(interactionSource = interactions,
                 indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
             .then(pressFeedback(interactions))
     )
