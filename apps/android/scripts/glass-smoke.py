@@ -26,6 +26,32 @@ def tap(xml, label):
 adb("install", "apps/android/app/build/outputs/apk/native/debug/app-native-debug.apk")
 adb("shell","wm","size","1080x2220")
 adb("shell","wm","density","395")
+adb("install", "baseline/apps/android/app/build/outputs/apk/native/debug/app-native-debug.apk")
+candidate = flow.PACKAGE
+
+def profile(package, label):
+    flow.PACKAGE = package
+    flow.COMPONENT = package + "/com.yiqiu.shirohaquiz.DefaultLauncher"
+    flow.launch()
+    time.sleep(2)
+    xml = dump(label + "-start")
+    for tab in ("题库", "统计", "我的", "学习"):
+        tap(xml, tab)
+        time.sleep(1.1)
+    adb("shell", "dumpsys", "gfxinfo", package, "reset")
+    for _ in range(2):
+        for tab in ("题库", "统计", "我的", "学习"):
+            tap(xml, tab)
+            time.sleep(1.1)
+            if tab == "我的":
+                for y, end in ((1580, 680), (540, 1690)):
+                    adb("shell","input","swipe","470",str(y),"470",str(end),"480")
+                    time.sleep(.8)
+    (out / (label + "-frames.txt")).write_text(adb("shell","dumpsys","gfxinfo",package,"framestats"))
+    adb("shell", "am", "force-stop", package)
+
+profile("com.learningos.quiz.glass.preview", "baseline")
+profile(candidate, "candidate")
 adb("logcat", "-c")
 try:
     flow.launch()

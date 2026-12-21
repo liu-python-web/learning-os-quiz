@@ -47,11 +47,12 @@ internal fun panelColor(): Color {
 @Composable
 internal fun Modifier.glaze(shape: Shape, strong: Boolean = false): Modifier {
     val depth = LocalLens.current.depth
-    if (depth == 0) return this
+    if (depth == 0) return if (strong) clip(shape) else this
     val strength = (if (strong) .17f else .065f) * depth
     val accent = MaterialTheme.colorScheme.primary
     val edge = Brush.linearGradient(listOf(Color.White.copy(strength * 1.6f),
         accent.copy(.04f), Color.White.copy(strength * .75f)))
+    if (!strong) return clip(shape).border(1.dp, edge, shape)
     return clip(shape).border(1.dp, edge, shape).drawWithCache {
         val light = Brush.radialGradient(listOf(accent.copy(strength), Color.Transparent),
             center = Offset(size.width * .84f, 0f), radius = size.width * .62f)
@@ -76,17 +77,23 @@ internal fun GlassDock(labels: List<String>, selected: Int, choose: (Int) -> Uni
     val fast = animateFloatAsState(selected.toFloat(), if (animate) tween(speed) else snap(), label = "lensFront")
     val slow = animateFloatAsState(selected.toFloat(),
         if (animate && lens.depth > 0) tween(speed + 95) else if (animate) tween(speed) else snap(), label = "lensTail")
+    val glow = remember(colors.primary, lens.depth) {
+        Brush.verticalGradient(listOf(Color.Transparent, colors.primary.copy(.16f * lens.depth)))
+    }
+    val highlight = remember(colors.primary) {
+        Brush.verticalGradient(listOf(Color.White.copy(.24f), Color.Transparent, colors.primary.copy(.3f)))
+    }
     val shape = if (lens.floating) CircleShape else RoundedCornerShape(0.dp)
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(
         horizontal = if (lens.floating) 22.dp else 0.dp, vertical = if (lens.floating) 9.dp else 0.dp),
         contentAlignment = Alignment.Center) {
         Row(Modifier.widthIn(max = if (lens.floating) 440.dp else Dp.Infinity).fillMaxWidth()
             .shadow(if (lens.floating) 9.dp else 0.dp, shape)
-            .clip(shape)
+            .glaze(shape, true)
             .then(optics?.sample(lens.floating, lens.depth) ?: Modifier)
             .background(if (lens.depth == 0) colors.surface else colors.surface.copy(
-                alpha = if (lens.depth == 2) .51f else .72f))
-            .glaze(shape, true).padding(5.dp)
+                alpha = if (lens.depth == 2) .59f else .78f))
+            .padding(5.dp)
             .selectableGroup().drawBehind {
                 val step = size.width / labels.size
                 val a = fast.value
@@ -102,11 +109,8 @@ internal fun GlassDock(labels: List<String>, selected: Int, choose: (Int) -> Uni
                 val base = if (dark) Color(0xFF071627).copy(.78f) else colors.primary.copy(.19f)
                 drawRoundRect(if (lens.depth == 0) colors.primaryContainer else base, p, s, r)
                 if (lens.depth > 0) {
-                    val shine = Brush.radialGradient(listOf(colors.primary.copy(.16f * lens.depth), Color.Transparent),
-                        Offset(left + w * (.5f + (a-b).coerceIn(-1f,1f)*.4f), h), w*.75f)
-                    drawRoundRect(shine, p, s, r)
-                    drawRoundRect(Brush.verticalGradient(listOf(Color.White.copy(.24f), Color.Transparent,
-                        colors.primary.copy(.3f))), p, s, r, style = Stroke(1.dp.toPx()))
+                    drawRoundRect(glow, p, s, r)
+                    drawRoundRect(highlight, p, s, r, style = Stroke(1.dp.toPx()))
                 }
             }, verticalAlignment = Alignment.CenterVertically) {
             labels.forEachIndexed { i, title ->

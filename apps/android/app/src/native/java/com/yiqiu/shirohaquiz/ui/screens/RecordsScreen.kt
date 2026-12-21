@@ -68,6 +68,7 @@ fun RecordsScreen(
     onOpenRecord: (String) -> Unit = {}
 ) {
     val records = QuizRepository.studyRecords.toList()
+    val totalQuestions = remember(records) { records.sumOf { it.total } }
     val banks = QuizRepository.banks.toList()
     var selectedScopeKey by rememberSaveable { mutableStateOf(RECORD_SCOPE_ALL) }
     var showScopeDialog by remember { mutableStateOf(false) }
@@ -151,7 +152,7 @@ fun RecordsScreen(
         if (records.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StudyMetric("累计记录", "${records.size} 次", "全部", Modifier.weight(1f))
-                StudyMetric("练习与考试", "${records.sumOf { it.total }} 题", "累计", Modifier.weight(1f))
+                StudyMetric("练习与考试", "$totalQuestions 题", "累计", Modifier.weight(1f))
             }
         GlassCard {
             Text(

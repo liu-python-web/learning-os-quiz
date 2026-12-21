@@ -84,6 +84,7 @@ private class DisplayLens : LiveLens {
     private var delta by mutableStateOf(Offset.Zero)
     private var lastDelta = Offset.Unspecified
     private var lastDepth = -1
+    private var lastScale = Offset.Zero
     private var lastRadius = -1f
     private var failed = false
 
@@ -113,13 +114,17 @@ private class DisplayLens : LiveLens {
         .onGloballyPositioned { delta = it.positionInRoot() - sourceOrigin }
         .drawWithContent {
             val target = drawContext.canvas.nativeCanvas
-            val w = size.width.roundToInt()
-            val h = size.height.roundToInt()
+            // Filter only the refracted image at reduced resolution. The foreground
+            // and the original page always remain at the device's physical resolution.
+            val ratio = if (depth == 1) .5f else .67f
+            val w = (size.width * ratio).roundToInt()
+            val h = (size.height * ratio).roundToInt()
             if (target.isHardwareAccelerated && !failed && w > 1 && h > 1) {
-                val radius = if (floating) size.minDimension / 2f else size.minDimension * .34f
+                val factor = Offset(w / size.width, h / size.height)
+                val radius = minOf(w, h) * (if (floating) .5f else .34f)
                 try {
                     if (lens.width != w || lens.height != h || radius != lastRadius || lastDepth != depth) {
-                        shader.setFloatUniform("extent", size.width, size.height)
+                        shader.setFloatUniform("extent", w.toFloat(), h.toFloat())
                         shader.setFloatUniform("radius", radius)
                         shader.setFloatUniform("strength", if (depth == 2) .72f else .42f)
                         lens.setPosition(0, 0, w, h)
@@ -127,17 +132,25 @@ private class DisplayLens : LiveLens {
                         lastRadius = radius
                         lastDepth = depth
                     }
-                    if (!lens.hasDisplayList() || delta != lastDelta) {
+                    if (!lens.hasDisplayList() || delta != lastDelta || factor != lastScale) {
                         val canvas = lens.beginRecording()
                         try {
+                            canvas.scale(factor.x, factor.y)
                             canvas.translate(-delta.x, -delta.y)
                             canvas.drawRenderNode(source)
                         } finally {
                             lens.endRecording()
                         }
                         lastDelta = delta
+                        lastScale = factor
                     }
-                    target.drawRenderNode(lens)
+                    target.save()
+                    try {
+                        target.scale(1f / factor.x, 1f / factor.y)
+                        target.drawRenderNode(lens)
+                    } finally {
+                        target.restore()
+                    }
                 } catch (e: RuntimeException) {
                     failed = true
                     android.util.Log.w("GlassDock", "Using translucent fallback", e)
