@@ -53,8 +53,8 @@ uniform float strength;
 half4 main(float2 xy) {
     float2 halfSize = extent * 0.5;
     float2 q = xy - halfSize;
-    float2 flat = max(halfSize - radius, float2(0.0));
-    float2 v = q - clamp(q, -flat, flat);
+    float2 interior = max(halfSize - radius, float2(0.0));
+    float2 v = q - clamp(q, -interior, interior);
     float len = length(v);
     float2 normal = v / max(len, 0.001);
     float rim = smoothstep(0.12, 1.0, len / radius);
